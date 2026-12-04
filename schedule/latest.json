@@ -14,9 +14,9 @@
         "○ 상임위원회 운영결과 보고 및 의결",
         "○ 기타 안건처리"
       ],
-      "time": "방송시간 : 09:30 ~ 23:59",
+      "time": "방송시간 : 09:30 ~ 19:17",
       "scheduledAt": "2026-12-04T09:30:00+09:00",
-      "endsAt": "2026-12-04T23:59:00+09:00",
+      "endsAt": "2026-12-04T19:17:00+09:00",
       "officialPage": "https://cast.sncouncil.go.kr/live/flashPlayer.jsp?live_no=2876",
       "provider": "hls",
       "source": "https://cast.sncouncil.go.kr/live/flashPlayer.jsp?live_no=2876",
