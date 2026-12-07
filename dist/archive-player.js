@@ -274,7 +274,8 @@
       ()=>'김혜경'],
     [5031,5038,/지난 호흡과 키레프 호흡/u, ()=>'지난호까지 PDF 보기'],
     [5392,5403,/(?:^|(?<=[.!?。！？\r\n]))[ \t]*(?:(?:네|예|안녕하세요|안녕하십니까)[,， \t]+)?(?:저는[ \t]+)?김정현입니다/u,
-      match=>match.replace('김정현입니다','김주현 위원입니다')]
+      match=>match.replace('김정현입니다','김주현 위원입니다')],
+    [6229,6236,/미스터로 되어서(?=[ \t]+홍보를[ \t]+했다(?![\p{L}\p{M}\p{N}_]))/u, ()=>'미스터트롯에 대해서']
   ].map(([start,end,heard,correct])=>({
     start,end,correct,
     pattern:new RegExp(vodQuotedText.source + String.raw`|(?<![\p{L}\p{M}\p{N}_])(${heard.source})(?![\p{L}\p{M}\p{N}_])`,'gu')
