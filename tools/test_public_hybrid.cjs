@@ -1,6 +1,8 @@
 const assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs');
 const {test}=require('node:test');
+const {createHash,webcrypto}=require('node:crypto');
+const {gzipSync}=require('node:zlib');
 const vm=require('node:vm');
 
 function preview(href,failConstructor=false){
@@ -72,4 +74,108 @@ test('local keeps verified assets, public without flag remains Whisper, and work
     assert.equal(app.workers[0].messages[0].assetMode,mode);
     assert.equal(app.workers[0].url.pathname,mode?'/asr/hybrid-worker.js':'/asr/worker.js');
   }
+});
+
+function hybridAssetsFixture() {
+  const source=readFileSync('dist/asr/hybrid-worker.js','utf8');
+  const files=new Map([
+    [93039,['sherpa-onnx-wasm-web.js',Buffer.from('runtime web script')]],
+    [53867,['sherpa-onnx-asr.js',Buffer.from('runtime ASR script')]],
+    [15133855,['sherpa-onnx-wasm-web.wasm',Buffer.from('runtime WASM')]],
+    [70784728,['encoder-epoch-99-avg-1.int8.onnx',Buffer.from('speech encoder')]],
+    [11309084,['decoder-epoch-99-avg-1.onnx',Buffer.from('speech decoder')]],
+    [2581421,['joiner-epoch-99-avg-1.int8.onnx',Buffer.from('speech joiner')]],
+    [60246,['tokens.txt',Buffer.from('speech tokens')]],
+  ]);
+  const tar=[...files.values()].slice(0,3).flatMap(([name,bytes])=>{
+    const header=Buffer.alloc(512);
+    header.write('assets/'+name);
+    header.write(bytes.length.toString(8),124);
+    return [header,bytes,Buffer.alloc(512-bytes.length)];
+  });
+  const runtime=source.match(/const runtimeArchive='([^']+)'/)[1];
+  const modelRoot=source.match(/const modelRoot='([^']+)'/)[1];
+  const publicAssets=new Map([...files.values()].slice(3).map(([name,bytes])=>[modelRoot+name,bytes]));
+  publicAssets.set(runtime,gzipSync(Buffer.concat([...tar,Buffer.alloc(1024)])));
+  files.set(4351745,['archive',publicAssets.get(runtime)]);
+  const localAssets=new Map(['encoder.onnx','decoder.onnx','joiner.onnx','tokens.txt']
+    .map((name,index)=>['/asr-local/'+name,[...files.values()][index+3][1]]));
+  // Substitute only fixture digests and lengths. The actual worker still performs real SHA-256 checks.
+  const script=source.replace(/\b(\d+),'[a-f0-9]{64}'/g,(value,length)=>{
+    const bytes=files.get(Number(length))?.[1];
+    return bytes ? `${bytes.length},'${createHash('sha256').update(bytes).digest('hex')}'` : value;
+  });
+  return {script,publicAssets,localAssets,runtime,joiner:modelRoot+'joiner-epoch-99-avg-1.int8.onnx'};
+}
+
+async function runHybridFixture(fixture,caches,mode='public',assets=mode==='public'?fixture.publicAssets:fixture.localAssets) {
+  const requests=[],messages=[],reads=[];
+  const self={caches,location:new URL('https://example.test/asr/hybrid-worker.js'),postMessage:message=>messages.push(message)};
+  const scope={self,URL,Blob,Response,DecompressionStream,TextDecoder,crypto:webcrypto,importScripts(){},
+    async fetch(url,options) {
+      requests.push(url);
+      assert.equal(options.credentials,'omit');
+      assert.equal(options.referrerPolicy,'no-referrer');
+      return assets.has(url) ? new Response(assets.get(url)) : new Response(null,{status:404});
+    },
+    SherpaOnnx:async()=>({FS_createDataFile(_dir,name){reads.push(name);}}),
+    OfflineRecognizer:class {handle=true;}
+  };
+  vm.runInNewContext(fixture.script,scope);
+  await self.onmessage({data:{type:'init',assetMode:mode}});
+  return {requests,messages,reads};
+}
+
+function hybridCacheStub() {
+  const records=new Map(), deleted=[];
+  const cache={
+    async match(key){return records.get(key)?.clone();},
+    async put(key,response){records.set(key,response);},
+    async delete(key){deleted.push(key);return records.delete(key);}
+  };
+  return {records,deleted,cache,caches:{async open(){return cache;}}};
+}
+
+test('a fresh worker verifies and reuses the public runtime and four cached model files',async()=>{
+  const fixture=hybridAssetsFixture(), storage=hybridCacheStub();
+  const first=await runHybridFixture(fixture,storage.caches);
+  assert.equal(first.messages.at(-1).type,'ready');
+  assert.equal(first.requests.length,5);
+  assert.equal(storage.records.size,5);
+  const second=await runHybridFixture(fixture,storage.caches);
+  assert.equal(second.messages.at(-1).type,'ready');
+  assert.deepEqual(second.reads,first.reads);
+  assert.deepEqual(second.requests,[]);
+
+  storage.records.set(fixture.runtime,new Response(new Uint8Array(fixture.publicAssets.get(fixture.runtime).length)));
+  storage.records.set(fixture.joiner,new Response(new Uint8Array([0])));
+  const repaired=await runHybridFixture(fixture,storage.caches);
+  assert.equal(repaired.messages.at(-1).type,'ready');
+  assert.deepEqual(storage.deleted,[fixture.runtime,fixture.joiner]);
+  assert.deepEqual(repaired.requests,[fixture.runtime,fixture.joiner]);
+  assert.deepEqual((await runHybridFixture(fixture,storage.caches)).requests,[]);
+});
+
+test('unavailable storage does not block public audio and only valid pinned files are saved',async()=>{
+  const fixture=hybridAssetsFixture();
+  for(const caches of [
+    undefined,
+    {async open(){throw Error('storage denied');}},
+    {async open(){return {async match(){throw Error('read denied');},async put(){throw Error('quota');}};}}
+  ]) {
+    const result=await runHybridFixture(fixture,caches);
+    assert.equal(result.messages.at(-1).type,'ready');
+    assert.equal(result.requests.length,5);
+  }
+  const storage=hybridCacheStub(), badNetwork=new Map(fixture.publicAssets);
+  badNetwork.set(fixture.joiner,new Uint8Array(fixture.publicAssets.get(fixture.joiner).length));
+  const rejected=await runHybridFixture(fixture,storage.caches,'public',badNetwork);
+  assert.equal(rejected.messages.at(-1).type,'error');
+  assert.equal(storage.records.has(fixture.joiner),false);
+
+  let cacheOpened=false;
+  const local=await runHybridFixture(fixture,{async open(){cacheOpened=true;}},'local');
+  assert.equal(cacheOpened,false);
+  assert.equal(local.messages.at(-1).model,'local-zipformer');
+  assert.equal(local.requests.length,4);
 });

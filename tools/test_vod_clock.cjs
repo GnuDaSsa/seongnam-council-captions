@@ -41,6 +41,19 @@ function harness(href) {
 }
 
 (async () => {
+  for (const mediaTimeline of [false,true]) {
+    const app=harness();
+    const firstStatus=mediaTimeline ? '음성 인식 모델을 준비하고 있습니다.' : 'Whisper Small 모델을 준비합니다.';
+    const progressStatus=mediaTimeline ? '음성 인식 모델 준비 중 · 50%' : 'Whisper Small 모델 준비 중 · 25 / 249 MB';
+    for (let attempt=0;attempt<2;attempt++) {
+      const statuses=[];
+      await app.window.CouncilTabCapture.startPlayer({video:app.video,mediaTimeline,
+        quality:mediaTimeline ? undefined : 'shared-grade',onStatus:message=>statuses.push(message)});
+      app.workers.at(-1).reply({type:'progress',progress:{status:'progress',file:'encoder_model_quantized.onnx',loaded:25000000,progress:50}});
+      assert.deepEqual(statuses,[firstStatus,progressStatus],'fresh and cached file reads use the same loading status');
+      app.window.CouncilTabCapture.stop();
+    }
+  }
   const repair=harness(), repaired=[];
   await repair.window.CouncilTabCapture.startPlayer({video:repair.video,mediaTimeline:true,onCue:c=>repaired.push(c)});
   repair.workers[0].reply({type:'ready'}); repair.frames(8);

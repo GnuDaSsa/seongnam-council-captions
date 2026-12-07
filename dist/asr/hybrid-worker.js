@@ -5,6 +5,7 @@ importScripts(qualityUrl.href);
 const localAssets='/asr-local/';
 const runtimeArchive='https://pub.dev/api/archives/sherpa_onnx_web-1.13.8.tar.gz';
 const modelRoot='https://huggingface.co/k2-fsa/sherpa-onnx-zipformer-korean-2024-06-24/resolve/4eecf29bd7799383116985ee57ec79239dbab8b4/';
+const publicCacheName='council-verified-zipformer-v1';
 const runtimeFiles={
   'sherpa-onnx-wasm-web.js':[93039,'28f909145d93018c90c181035a008880ceaa94a72b66603dc7bb7c619714c23c'],
   'sherpa-onnx-asr.js':[53867,'d51ae8e8b756ee5e53423ffada0c9702973f154f561aca7984fe0b12f4060178'],
@@ -25,15 +26,37 @@ async function verifyAsset(bytes, length, expected) {
   return bytes;
 }
 
-async function downloadAsset(url, integrity) {
+async function openPublicCache() {
+  try { return await self.caches?.open(publicCacheName); }
+  catch (_) { return null; }
+}
+
+async function downloadAsset(url, integrity, cache) {
+  if (integrity && cache) {
+    try {
+      const saved=await cache.match(url);
+      if (saved) {
+        try {
+          if (saved.ok) return await verifyAsset(new Uint8Array(await saved.arrayBuffer()),...integrity);
+        } catch (_) { /* An unreadable or corrupt cache entry must be replaced by a fresh verified asset. */ }
+        await cache.delete(url);
+      }
+    } catch (_) { /* Storage can be blocked independently of network access. */ }
+  }
   const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer'});
   if (!response.ok) throw new Error('음성 모델 파일을 불러올 수 없습니다.');
   const bytes=new Uint8Array(await response.arrayBuffer());
-  return integrity ? verifyAsset(bytes,...integrity) : bytes;
+  if (!integrity) return bytes;
+  await verifyAsset(bytes,...integrity);
+  if (cache) {
+    try { await cache.put(url,new Response(bytes)); }
+    catch (_) { /* A quota or permission failure does not prevent using verified bytes. */ }
+  }
+  return bytes;
 }
 
-async function publicRuntime() {
-  const packed=await downloadAsset(runtimeArchive,[4351745,'e25a3813eb080636280b23dd4b0098252902675158b66dceda1efba061adf5d7']);
+async function publicRuntime(cache) {
+  const packed=await downloadAsset(runtimeArchive,[4351745,'e25a3813eb080636280b23dd4b0098252902675158b66dceda1efba061adf5d7'],cache);
   const stream=new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'));
   const archive=new Uint8Array(await new Response(stream).arrayBuffer());
   const decoder=new TextDecoder(), assets={};
@@ -54,8 +77,8 @@ async function publicRuntime() {
   return SherpaOnnx({wasmBinary:assets['sherpa-onnx-wasm-web.wasm']});
 }
 
-async function openRuntime(usePublicAssets) {
-  if (usePublicAssets) return publicRuntime();
+async function openRuntime(usePublicAssets,cache) {
+  if (usePublicAssets) return publicRuntime(cache);
   importScripts(localAssets+'sherpa-onnx-wasm-web.js',localAssets+'sherpa-onnx-asr.js');
   return SherpaOnnx({locateFile:file=>localAssets+file});
 }
@@ -64,10 +87,11 @@ self.onmessage = async ({data}) => {
   if (data.type === 'init') {
     try {
       const usePublicAssets=data.assetMode==='public';
-      const Module=await openRuntime(usePublicAssets);
+      const cache=usePublicAssets ? await openPublicCache() : null;
+      const Module=await openRuntime(usePublicAssets,cache);
       for (const [name,[file,...integrity]] of Object.entries(modelFiles)) {
         const url=usePublicAssets ? modelRoot+file : localAssets+name+(name==='tokens'?'.txt':'.onnx');
-        const bytes=await downloadAsset(url,usePublicAssets?integrity:null);
+        const bytes=await downloadAsset(url,usePublicAssets?integrity:null,cache);
         Module.FS_createDataFile('/', name + (name==='tokens' ? '.txt' : '.onnx'), bytes, true, true);
       }
       recognizer = new OfflineRecognizer({modelConfig:{transducer:{encoder:'/encoder.onnx',decoder:'/decoder.onnx',joiner:'/joiner.onnx'},tokens:'/tokens.txt',numThreads:1,provider:'cpu',debug:0},decodingMethod:'greedy_search'},Module);

@@ -178,7 +178,7 @@
                 onStatus(mb>=249 ? 'Whisper Small 인식을 준비하고 있습니다.' : `Whisper Small 모델 준비 중 · ${mb} / 249 MB`);
               }
             } else {
-              onStatus(`음성 인식 모델 다운로드 중: ${Math.round(p.progress)}%`);
+              onStatus(`음성 인식 모델 준비 중 · ${Math.round(p.progress)}%`);
             }
           }
           else if (p.status === 'initiate' && !personalLive) onStatus('음성 인식 모델을 준비하고 있습니다.');
@@ -322,7 +322,7 @@
       }
       if (s.reader) void readTrack();
       else s.processor.onaudioprocess=e=>receiveAudio(e.inputBuffer.getChannelData(0),s.context.sampleRate);
-      onStatus(personalLive ? 'Whisper Small 모델을 준비합니다. 첫 다운로드는 약 249 MB입니다.' : '음성 인식 모델을 내려받고 있습니다. 처음에는 시간이 걸릴 수 있습니다.');
+      onStatus(personalLive ? 'Whisper Small 모델을 준비합니다.' : '음성 인식 모델을 준비하고 있습니다.');
       startWorker();
     } catch (error) {
       if (session === s) stop();
