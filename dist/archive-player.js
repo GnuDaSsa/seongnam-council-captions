@@ -232,7 +232,7 @@
     if (cue.source === 'asr') return '사전 자동 전사 · 미검토';
     const prefix=cue.stage==='draft' ? '빠른 초안' : cue.stage==='refined' ? '재인식' : cue.stage==='draft_retained' ? '빠른 초안 · 보강 보류' : '개인 자막';
     if (cue.source === 'local') {
-      const warning = repeatedThousands(cue) ? ' · 숫자 재확인 필요' : '';
+      const warning = hasUnusualNumberSeries(cue) ? ' · 숫자 재확인 필요' : '';
       if (!cue.speaker && cue.laterSpeaker) return prefix + ' · 다음 자막 수신 후 공식 회의록 대조' + warning;
       if (cue.speaker?.officialReference) return prefix + ' · 공식 회의록 대조 추정' + warning;
       if (cue.speaker?.liveReference) return prefix + ' · 당시 생중계 자막 대조 추정' + warning;
@@ -240,12 +240,22 @@
     }
     return '제공 자막';
   }
-  function repeatedThousands(cue) {
+  function hasUnusualNumberSeries(cue) {
     if (cue.rejected) return false;
     // Eight identical consecutive three-digit groups go beyond ordinary amount notation.
-    const pattern = /(?<![\d,])\d{1,3}(?:,\d{3})*,(\d{3})(?:,\1){7}(?!\d)/u;
+    const thousands = /(?<![\d,])\d{1,3}(?:,\d{3})*,(\d{3})(?:,\1){7}(?!\d)/u;
+    const commaLists = /(?<!\d)\d+(?:[ \t]*[,，][ \t]*\d+){23,}/gu;
     const displayed = cue.stage === 'draft' || cue.stage === 'draft_retained' ? cue.draftDisplayText : '';
-    return [cue.text,cue.rawText,displayed].some(text=>typeof text==='string' && pattern.test(text));
+    return [cue.text,cue.rawText,displayed].some(text=>{
+      if (typeof text !== 'string') return false;
+      if (thousands.test(text)) return true;
+      // Repeated digits separated by commas need review even when each token is a valid index.
+      for (const [series] of text.matchAll(commaLists)) {
+        const numbers = series.match(/\d+/g);
+        if (numbers.every(number=>number.length===1) && new Set(numbers).size<=3) return true;
+      }
+      return false;
+    });
   }
   function safeText(cue) {
     const text = String(cue.text || '');
@@ -294,7 +304,9 @@
     [9527,9533,/공원[ \t]+행동[ \t]+강량[ \t]*[,，][ \t]*이반자[ \t]+현안(?:에)?/u,
       match=>match.endsWith('에') ? '공무원 행동강령 위반자 현황에' : '공무원 행동강령 위반자 현황'],
     [9622,9633,/가산[ \t]+증수금(?:을)?/u, match=>match.replace(/가산[ \t]+증수금/u,'가산징수금')],
-    [10166,10172,/정확[ \t]*감사를(?=[ \t]+실시[ \t]*해야[ \t]+되는데)/u, ()=>'종합감사를']
+    [10166,10172,/정확[ \t]*감사를(?=[ \t]+실시[ \t]*해야[ \t]+되는데)/u, ()=>'종합감사를'],
+    [10926,10939,/지방사실[ \t]+법의에(?=[ \t]+취지는[ \t]+시[ \t]*의회가(?![\p{L}\p{M}\p{N}_]))/u,
+      ()=>'지방자치법의']
   ].map(([start,end,heard,correct])=>({
     start,end,correct,
     pattern:new RegExp(vodQuotedText.source + String.raw`|(?<![\p{L}\p{M}\p{N}_])(${heard.source})(?![\p{L}\p{M}\p{N}_])`,'gu')

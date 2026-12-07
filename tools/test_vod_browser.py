@@ -223,7 +223,8 @@ with server() as base, sync_playwright() as p:
             (9044, '공재부자, 보호제도', '공익제보자 보호제도', ' 관련해서 여쭤보겠는데요. 수감자료 16쪽하고 17쪽 보시면요.', 9053),
             (9527, '공원 행동 강량, 이반자 현안에', '공무원 행동강령 위반자 현황에', ' 보면 24년부터 26년까지 매년 반복됩니다.', 9533),
             (9622, '최대 500가지 가산 증수금을', '최대 500가지 가산징수금을', ' 물리고 또 엄중하게 징계를 내리게 되어 있습니다.', 9633),
-            (10166, '정확감사를', '종합감사를', ' 실시해야 되는데.', 10172)
+            (10166, '정확감사를', '종합감사를', ' 실시해야 되는데.', 10172),
+            (10926, '지방사실 법의에', '지방자치법의', ' 취지는 시 의회가 집행부에 어떤 거를 감사하세요?', 10939)
         ]
         for start,heard,confirmed,suffix,outside in terminology:
             chair.evaluate("document.getElementById('vod-video').play()")
@@ -345,7 +346,7 @@ with server() as base, sync_playwright() as p:
         assert numbers.evaluate('window.reportedVodCaption.quote') == recorded
         assert numbers.evaluate('window.reportedVodCaption.rawQuote') == recorded
 
-        normal = ['5,000원', '5,000,000원', '1,300만 원', '1,234,567,890원']
+        normal = ['5,000원', '5,000,000원', '1,300만 원', '1,234,567,890원', '1, 2, 3, 4, 5번']
         for index,text in enumerate(normal):
             emit_personal(numbers,2165+index*6,text)
             row = numbers.locator('.vod-cue').last
@@ -355,8 +356,30 @@ with server() as base, sync_playwright() as p:
         emit_personal(numbers,2200,recorded+'�')
         expect(numbers.locator('.vod-cue-text').last).to_have_text('[음성 재확인 필요]')
         expect(numbers.locator('.vod-cue-source').last).not_to_contain_text(warning)
+        digits = ['3', '2', '2'] + ['2', '3']*21 + ['2']*4
+        digit_series = '따라서 '+', '.join(digits)
+        numbers.evaluate("document.getElementById('vod-video').play()")
+        emit_personal(numbers,10964,digit_series)
+        row = numbers.locator('.vod-cue').last
+        expect(row.locator('.vod-cue-text')).to_have_text(digit_series)
+        expect(row.locator('.vod-cue-source')).to_contain_text(warning)
+        expect(numbers.locator('#vod-caption-now > .vod-now-source')).to_contain_text(warning)
+        row.click()
+        assert numbers.evaluate('window.reportedVodCaption.quote') == digit_series
+        assert numbers.evaluate('window.reportedVodCaption.rawQuote') == digit_series
+        ordinary_lists = [digits[:23], ['4']+['1', '2', '3']*8, ['10']+digits[:24],
+                          [str(index % 10) for index in range(30)]]
+        for index,values in enumerate(ordinary_lists):
+            ordinary = '코드는 '+', '.join(values)
+            emit_personal(numbers,10970+index*6,ordinary)
+            expect(numbers.locator('.vod-cue-text').last).to_have_text(ordinary)
+            expect(numbers.locator('.vod-cue-source').last).not_to_contain_text(warning)
+        threshold = '따라서 '+', '.join(digits[:24])
+        emit_personal(numbers,11000,threshold)
+        expect(numbers.locator('.vod-cue-text').last).to_have_text(threshold)
+        expect(numbers.locator('.vod-cue-source').last).to_contain_text(warning)
         numbers.close()
-        print('PASS: #27 repeated thousands groups keep the digits and mark the VOD cue for review')
+        print('PASS: #27 unusual number groups keep the digits and mark the VOD cue for review')
 
     check_repeated_numeric_groups()
     page.route('**/*',route)
