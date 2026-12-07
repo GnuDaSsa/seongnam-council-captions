@@ -208,7 +208,9 @@ with server() as base, sync_playwright() as p:
             (2520, '생생포착 문의더린 현황표', '생생포착모니터링 현황표', ', 24건입니다.', 2530),
             (3452, '시민소동태인', '시민소통팀', ' 같은 경우는 말 그대로 확인이 필요합니다.', 3461),
             (4289, '이 종목 분장님', '이종목 부위원장님', '을 비롯한 여러 위원님께 감사드립니다.', 4301),
-            (4308, '김혁이 형', '김혜경', ', SNS 홍보팀장입니다.', 4316)
+            (4308, '김혁이 형', '김혜경', ', SNS 홍보팀장입니다.', 4316),
+            (5031, '지난 호흡과 키레프 호흡', '지난호까지 PDF 보기', ', 시정, 소식, 시정, 동정 메뉴가 있습니다.', 5038),
+            (5392, '김정현입니다', '김주현 위원입니다', '. 수감 자료 8쪽하고 9쪽 보면요.', 5403)
         ]
         for start,heard,confirmed,suffix,outside in terminology:
             chair.evaluate("document.getElementById('vod-video').play()")
@@ -255,6 +257,14 @@ with server() as base, sync_playwright() as p:
         combined.click()
         assert chair.evaluate('window.reportedVodCaption.quote') == long_corrected
         assert chair.evaluate('window.reportedVodCaption.rawQuote') == long_raw
+        emit_personal(chair,5395,'다음 발언자는 김정현입니다.')
+        emit_personal(chair,5396,'“김정현입니다. 수감 자료 8쪽을 보면요.”')
+        emit_personal(chair,5397,'네, 저는 김정현입니다. 수감 자료 8쪽을 보면요.')
+        expect(caption_list.get_by_text('다음 발언자는 김정현입니다.',exact=True)).to_have_count(1)
+        expect(caption_list.get_by_text('“김정현입니다. 수감 자료 8쪽을 보면요.”',exact=True)).to_have_count(1)
+        introduction = caption_list.locator('.vod-cue').filter(has_text='네, 저는 김주현 위원입니다.')
+        expect(introduction.locator('.vod-cue-text')).to_have_text('네, 저는 김주현 위원입니다. 수감 자료 8쪽을 보면요.')
+        expect(introduction.locator('.vod-cue-speaker')).to_have_text('발언자 미확인')
 
         chair.locator('#vod-meeting-select').select_option('5483')
         start_personal(chair,2)
