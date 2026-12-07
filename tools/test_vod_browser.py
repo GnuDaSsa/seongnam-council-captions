@@ -219,7 +219,8 @@ with server() as base, sync_playwright() as p:
             (8226, '윤창현 감상한', '윤창현 감사관님', ' 나오셔서 선서해 주시기 바랍니다.', 8238),
             (8264, '송남시 감사한 윤창현', '송남시 감사관 윤창현', '.', 8269),
             (8359, '공직자 유일위원회', '공직자윤리위원회', ' 총 4회.', 8366),
-            (8378, '성남시 상권 활성화 대단에', '성남시상권활성화재단에', ' 대한 감사를 실시하였습니다.', 8383)
+            (8378, '성남시 상권 활성화 대단에', '성남시상권활성화재단에', ' 대한 감사를 실시하였습니다.', 8383),
+            (9044, '공재부자, 보호제도', '공익제보자 보호제도', ' 관련해서 여쭤보겠는데요. 수감자료 16쪽하고 17쪽 보시면요.', 9053)
         ]
         for start,heard,confirmed,suffix,outside in terminology:
             chair.evaluate("document.getElementById('vod-video').play()")
@@ -238,6 +239,8 @@ with server() as base, sync_playwright() as p:
             expect(chair.locator('.vod-cue-text').last).to_have_text(confirmed+suffix)
             emit_personal(chair,outside,heard+suffix)
             expect(chair.locator('.vod-cue-text').last).to_have_text(heard+suffix)
+        emit_personal(chair,9047.5,'그리고 공익재보자 보호재도 관련해서 여쭤보겠는데요.')
+        expect(chair.locator('#vod-captions').get_by_text('그리고 공익제보자 보호제도 관련해서 여쭤보겠는데요.',exact=True)).to_have_count(1)
         oath_raw = '이승현 소통가님 나오셔서 선서해 주시기 바랍니다.'
         oath_corrected = '이승연 소통관님 나오셔서 선서해 주시기 바랍니다.'
         chair.evaluate("document.getElementById('vod-video').play()")

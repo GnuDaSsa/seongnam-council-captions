@@ -288,7 +288,9 @@
     [8263,8269,/(?:성남시|송남시)[ \t]+감사한[ \t]+윤창현/u, match=>match.replace('감사한','감사관')],
     [8358,8366,/공직자[ \t]+유일위원회/u, ()=>'공직자윤리위원회'],
     [8377,8383,/성남시[ \t]*상권[ \t]*활성화[ \t]*대단(?:에)?/u,
-      match=>match.endsWith('에') ? '성남시상권활성화재단에' : '성남시상권활성화재단']
+      match=>match.endsWith('에') ? '성남시상권활성화재단에' : '성남시상권활성화재단'],
+    [9044,9053,/(?:공재부자[ \t]*[,，][ \t]*보호제도|공익재보자[ \t]+보호재도)/u,
+      ()=>'공익제보자 보호제도']
   ].map(([start,end,heard,correct])=>({
     start,end,correct,
     pattern:new RegExp(vodQuotedText.source + String.raw`|(?<![\p{L}\p{M}\p{N}_])(${heard.source})(?![\p{L}\p{M}\p{N}_])`,'gu')
