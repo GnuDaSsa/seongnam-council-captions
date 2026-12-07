@@ -231,19 +231,44 @@
     if (cue.source === 'minutes_aligned') return '공식 회의록 대조';
     if (cue.source === 'asr') return '사전 자동 전사 · 미검토';
     const prefix=cue.stage==='draft' ? '빠른 초안' : cue.stage==='refined' ? '재인식' : cue.stage==='draft_retained' ? '빠른 초안 · 보강 보류' : '개인 자막';
-    if (cue.source === 'local' && !cue.speaker && cue.laterSpeaker) return prefix + ' · 다음 자막 수신 후 공식 회의록 대조';
-    if (cue.source === 'local' && cue.speaker?.officialReference) return prefix + ' · 공식 회의록 대조 추정';
-    if (cue.source === 'local' && cue.speaker?.liveReference) return prefix + ' · 당시 생중계 자막 대조 추정';
-    if (cue.source === 'local') return cue.stage ? prefix + ' · 미검토' : '지금 음성 인식 · 미검토';
+    if (cue.source === 'local') {
+      const warning = repeatedThousands(cue) ? ' · 숫자 재확인 필요' : '';
+      if (!cue.speaker && cue.laterSpeaker) return prefix + ' · 다음 자막 수신 후 공식 회의록 대조' + warning;
+      if (cue.speaker?.officialReference) return prefix + ' · 공식 회의록 대조 추정' + warning;
+      if (cue.speaker?.liveReference) return prefix + ' · 당시 생중계 자막 대조 추정' + warning;
+      return (cue.stage ? prefix : '지금 음성 인식') + ' · 미검토' + warning;
+    }
     return '제공 자막';
+  }
+  function repeatedThousands(cue) {
+    if (cue.rejected) return false;
+    // Eight identical consecutive three-digit groups go beyond ordinary amount notation.
+    const pattern = /(?<![\d,])\d{1,3}(?:,\d{3})*,(\d{3})(?:,\1){7}(?!\d)/u;
+    const displayed = cue.stage === 'draft' || cue.stage === 'draft_retained' ? cue.draftDisplayText : '';
+    return [cue.text,cue.rawText,displayed].some(text=>typeof text==='string' && pattern.test(text));
   }
   function safeText(cue) {
     const text = String(cue.text || '');
     if (cue.source === 'minutes_aligned') return text;
     if (cue.rejected || window.CouncilQuality?.repeated(text)) return '[음성 재확인 필요]';
     const isDraft = cue.stage === 'draft' || cue.stage === 'draft_retained';
-    const display = (isDraft && cue.draftDisplayText) || text;
+    let display = (isDraft && cue.draftDisplayText) || text;
+    if (track === 'personal' && cue.source === 'local' && cue.meetingId === '5554' && String(meeting?.id) === '5554' &&
+      Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.start < 176 && cue.end > 168 && cue.end > cue.start) {
+      display = correctReportedChairTitle(display);
+    }
     return window.CouncilKoreanCorrections?.correct(display).text || display;
+  }
+  function correctReportedChairTitle(text) {
+    // VOD 5554 at 172.5s. Preserve quotations and discussion of the transcription itself.
+    const titleOrQuote = /"[^"\r\n]*"?|'[^'\r\n]*'?|“[^”\r\n]*”?|‘[^’\r\n]*’?|「[^」\r\n]*」?|『[^』\r\n]*』?|(?<![\p{L}\p{M}\p{N}_])(김보석[ \t]+)의원장님(?![\p{L}\p{M}\p{N}_])/gu;
+    const discussion = /오인식|오타|잘못[ \t]*(?:적|쓴|읽|부르|인식|기록|표기)|(?:호칭|표기|철자|발음)(?:의)?[ \t]*(?:오류|교정|수정|정정)/u;
+    return text.replace(titleOrQuote,(match,name,index,original)=>{
+      if (!name) return match;
+      const before = original.slice(0,index).split(/[.!?。？！\r\n]/u).at(-1);
+      const after = original.slice(index+match.length).split(/[.!?。？！\r\n]/u,1)[0];
+      return discussion.test(before) || discussion.test(after) ? match : name+'위원장님';
+    });
   }
   function malformedCueText(cue) {
     return [cue.text,cue.rawText,cue.displayText].some(text=>typeof text==='string' && text.includes('\uFFFD'));

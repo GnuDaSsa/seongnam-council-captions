@@ -161,6 +161,97 @@ with server() as base, sync_playwright() as p:
         print('PASS: #26 malformed local VOD hides corrupted text and accepts clean refinement')
 
     check_replacement_character()
+
+    def check_reported_chair_title():
+        raw = '김보석 의원장님, 발언을 이어가겠습니다.'
+        corrected = '김보석 위원장님, 발언을 이어가겠습니다.'
+        vod_id = '5554'
+        media = {**catalog['meetings'][0], 'id':vod_id,
+                 'officialPage':f'https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no={vod_id}',
+                 'cues':[{'id':'official','start':170,'end':175,'source':'minutes_aligned','text':raw},
+                         {'id':'cached','start':176,'end':181,'source':'asr','text':raw}]}
+        chair = browser.new_page()
+        chair.add_init_script(media_stub + transcript_stub)
+        chair.route('**/*',route)
+        chair.route('**/data/vod-catalog.json',lambda r:r.fulfill(json={'meetings':[media,catalog['meetings'][0]]}))
+        chair.route('**/personal-caption-report.js',lambda r:r.fulfill(content_type='text/javascript',body='''
+          window.CouncilPersonalCaptionReport={modeFor:()=> 'local',reportUrl(context) {
+            window.reportedVodCaption=context; return '';
+          }};
+        '''))
+        chair.goto(base+f'?vod={vod_id}',wait_until='domcontentloaded')
+        expect(chair.locator('#vod-meeting-select')).to_have_value(vod_id)
+        expect(chair.locator('.vod-cue-text')).to_have_text([raw,raw])
+        start_personal(chair,1)
+        finish_transcript(chair,0,200,official_transcript(vod_id,[]))
+        emit_personal(chair,170,raw)
+        expect(chair.locator('.vod-cue-text')).to_have_text(corrected)
+        expect(chair.locator('#vod-caption-now > .vod-now-text')).to_have_text(corrected)
+        expect(chair.locator('.vod-cue-speaker')).to_have_text('발언자 미확인')
+        chair.locator('.vod-cue').first.click()
+        assert chair.evaluate('window.reportedVodCaption.quote') == corrected
+        assert chair.evaluate('window.reportedVodCaption.rawQuote') == raw
+        protected = [(163,raw), (168,'김보석 의원님, 말씀해 주세요.'), (169,'서은경 의원장님, 말씀해 주세요.'),
+                     (171,'전김보석 의원장님'), (172,'김보석 의원장님들'),
+                     (173,'발언에 사용된 호칭은 “김보석 의원장님”입니다.'),
+                     (174,'김보석 의원장님, 이 부분은 표기 오류입니다.'),
+                     (175,'“인식 결과가 김보석 의원장님, 이 문장으로 나왔습니다.”'), (176,raw)]
+        for start,text in protected:
+            emit_personal(chair,start,text)
+        expect(chair.locator('.vod-cue-text')).to_have_text(
+            [text for _,text in sorted([*protected,(170,corrected)])])
+        chair.locator('#vod-meeting-select').select_option('5483')
+        start_personal(chair,2)
+        emit_personal(chair,170,raw)
+        expect(chair.locator('.vod-cue-text')).to_have_text(raw)
+        chair.close()
+        print('PASS: #25 chair title correction only applies to local VOD 5554 display')
+
+    check_reported_chair_title()
+
+    def check_repeated_numeric_groups():
+        vod_id = '5554'
+        media = {**catalog['meetings'][0], 'id':vod_id, 'cues':[],
+                 'officialPage':f'https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no={vod_id}'}
+        numbers = browser.new_page()
+        numbers.add_init_script(media_stub + transcript_stub)
+        numbers.route('**/*',route)
+        numbers.route('**/data/vod-catalog.json',lambda r:r.fulfill(json={'meetings':[media]}))
+        numbers.route('**/personal-caption-report.js',lambda r:r.fulfill(content_type='text/javascript',body='''
+          window.CouncilPersonalCaptionReport={modeFor:()=> 'local',reportUrl(context) {
+            window.reportedVodCaption=context; return '';
+          }};
+        '''))
+        numbers.goto(base+f'?vod={vod_id}',wait_until='domcontentloaded')
+        expect(numbers.locator('#vod-meeting-select')).to_have_value(vod_id)
+        start_personal(numbers,1)
+        finish_transcript(numbers,0,200,official_transcript(vod_id,[]))
+
+        recorded = '일반 추진 5'+',000'*48
+        warning = '숫자 재확인 필요'
+        emit_personal(numbers,2159,recorded)
+        expect(numbers.locator('.vod-cue-text')).to_have_text(recorded)
+        expect(numbers.locator('#vod-caption-now > .vod-now-text')).to_have_text(recorded)
+        expect(numbers.locator('.vod-cue-source')).to_contain_text(warning)
+        expect(numbers.locator('#vod-caption-now > .vod-now-source')).to_contain_text(warning)
+        numbers.locator('.vod-cue').first.click()
+        assert numbers.evaluate('window.reportedVodCaption.quote') == recorded
+        assert numbers.evaluate('window.reportedVodCaption.rawQuote') == recorded
+
+        normal = ['5,000원', '5,000,000원', '1,300만 원', '1,234,567,890원']
+        for index,text in enumerate(normal):
+            emit_personal(numbers,2165+index*6,text)
+            row = numbers.locator('.vod-cue').last
+            expect(row.locator('.vod-cue-text')).to_have_text(text)
+            expect(row.locator('.vod-cue-source')).not_to_contain_text(warning)
+        assert numbers.locator('.vod-cue-source').filter(has_text=warning).count() == 1
+        emit_personal(numbers,2200,recorded+'�')
+        expect(numbers.locator('.vod-cue-text').last).to_have_text('[음성 재확인 필요]')
+        expect(numbers.locator('.vod-cue-source').last).not_to_contain_text(warning)
+        numbers.close()
+        print('PASS: #27 repeated thousands groups keep the digits and mark the VOD cue for review')
+
+    check_repeated_numeric_groups()
     page.route('**/*',route)
     page.goto(base,wait_until='domcontentloaded')
     page.locator('#tab-vod').click()
