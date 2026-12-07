@@ -205,7 +205,8 @@ with server() as base, sync_playwright() as p:
             (314, '성남시 시정문이 더', '성남시 시정모니터', ' 운영 예산 1,300만 원입니다.', 322),
             (447, '새해 인사해', '새해 인사회', ' 소통라이브에서 안내했습니다.', 454),
             (694, '생생수품 편장투어', '생생소통 현장투어', ' 관련 자료입니다.', 710),
-            (2520, '생생포착 문의더린 현황표', '생생포착모니터링 현황표', ', 24건입니다.', 2530)
+            (2520, '생생포착 문의더린 현황표', '생생포착모니터링 현황표', ', 24건입니다.', 2530),
+            (3452, '시민소동태인', '시민소통팀', ' 같은 경우는 말 그대로 확인이 필요합니다.', 3461)
         ]
         for start,heard,confirmed,suffix,outside in terminology:
             chair.evaluate("document.getElementById('vod-video').play()")
@@ -234,6 +235,10 @@ with server() as base, sync_playwright() as p:
         expect(caption_list.get_by_text('먼저 새해 인사해. 소통 라이브로 넘어갑니다.',exact=True)).to_have_count(1)
         expect(caption_list.get_by_text('새해 인사회, 및 소통 라이브에서 안내했습니다.',exact=True)).to_have_count(1)
         expect(caption_list.get_by_text('“새해 인사해 소통라이브에서 안내했습니다.”',exact=True)).to_have_count(1)
+        emit_personal(chair,3455,'시민소동태인 관련 자료입니다.')
+        emit_personal(chair,3456,'“시민소동태인 같은 경우는 말 그대로”')
+        expect(caption_list.get_by_text('시민소동태인 관련 자료입니다.',exact=True)).to_have_count(1)
+        expect(caption_list.get_by_text('“시민소동태인 같은 경우는 말 그대로”',exact=True)).to_have_count(1)
 
         chair.locator('#vod-meeting-select').select_option('5483')
         start_personal(chair,2)
