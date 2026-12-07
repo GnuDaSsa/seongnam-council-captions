@@ -293,7 +293,8 @@
       ()=>'공익제보자 보호제도'],
     [9527,9533,/공원[ \t]+행동[ \t]+강량[ \t]*[,，][ \t]*이반자[ \t]+현안(?:에)?/u,
       match=>match.endsWith('에') ? '공무원 행동강령 위반자 현황에' : '공무원 행동강령 위반자 현황'],
-    [9622,9633,/가산[ \t]+증수금(?:을)?/u, match=>match.replace(/가산[ \t]+증수금/u,'가산징수금')]
+    [9622,9633,/가산[ \t]+증수금(?:을)?/u, match=>match.replace(/가산[ \t]+증수금/u,'가산징수금')],
+    [10166,10172,/정확[ \t]*감사를(?=[ \t]+실시[ \t]*해야[ \t]+되는데)/u, ()=>'종합감사를']
   ].map(([start,end,heard,correct])=>({
     start,end,correct,
     pattern:new RegExp(vodQuotedText.source + String.raw`|(?<![\p{L}\p{M}\p{N}_])(${heard.source})(?![\p{L}\p{M}\p{N}_])`,'gu')
