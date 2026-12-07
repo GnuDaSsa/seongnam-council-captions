@@ -58,3 +58,23 @@ test('a stale mirror cannot replace today’s schedule',async()=>{
   const remote=async()=>Response.json(schedule(dateA,'2853'));
   assert.equal(await readScheduleMirror(dateB,remote),null);
 });
+
+test('a current day cache from older code is rechecked and unresolved players get a short cache',async()=>{
+  const seed=schedule(dateA,'2853'), current=schedule(dateB,'2857'), bucket=storage();
+  let now=dayStart(dateB), calls=0;
+  const key='council-schedules/day/'+dateB;
+  await bucket.put(key,JSON.stringify({catalog:current,checkedAt:now-10}));
+  const catalog=createDailyCatalog({seed,clock:()=>now,load:async()=>{
+    calls++;
+    return calls===1 ? current : {...current,meetings:[{...current.meetings[0],provider:'hls',
+      playlist:'https://cast.sncouncil.go.kr:4443/live/ch2.sdp/playlist.m3u8'}]};
+  }});
+  await catalog.today(bucket);
+  assert.equal(calls,1);
+  now+=29999;
+  await catalog.today(bucket);
+  assert.equal(calls,1);
+  now+=2;
+  assert.equal((await catalog.today(bucket)).meetings[0].provider,'hls');
+  assert.equal(calls,2);
+});

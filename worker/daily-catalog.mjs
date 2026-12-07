@@ -20,6 +20,7 @@ export async function readScheduleMirror(date, fetcher = fetch) {
 
 export function createDailyCatalog({load, mirror, seed, datedSeeds = [], clock = Date.now}) {
   const dates = [seed, ...datedSeeds];
+  const cacheRevision = 2;
   let current, pending;
   const cacheKey = date => 'council-schedules/day/' + date;
   const officialId = id => /^[1-9]\d{0,11}$/.test(id);
@@ -32,9 +33,12 @@ export function createDailyCatalog({load, mirror, seed, datedSeeds = [], clock =
   function valid(catalog, date) {
     return catalog?.date === date && Array.isArray(catalog.meetings);
   }
+  function refreshInterval(catalog) {
+    return catalog.meetings.some(meeting => !meeting.playlist && !meeting.allExternal && meeting.provider !== 'youtube') ? 30000 : 120000;
+  }
   async function save(bucket, catalog, prior, checkedAt) {
     if (!bucket?.put) return;
-    const envelope = {catalog, checkedAt};
+    const envelope = {catalog, checkedAt, revision:cacheRevision};
     const changed = JSON.stringify(catalog) !== JSON.stringify(prior?.catalog);
     // Store the ID indexes before publishing the new day snapshot.
     if (changed) await Promise.all(catalog.meetings.filter(m => officialId(m.id)).map(
@@ -46,8 +50,9 @@ export function createDailyCatalog({load, mirror, seed, datedSeeds = [], clock =
   }
   async function refresh(bucket, date, now) {
     const previous = await read(bucket, cacheKey(date));
-    if (valid(previous?.catalog, date) && now >= previous.checkedAt && now - previous.checkedAt < 120000) {
-      return {catalog:previous.catalog, until:previous.checkedAt + 120000};
+    if (previous?.revision===cacheRevision && valid(previous.catalog, date) && now >= previous.checkedAt) {
+      const until = previous.checkedAt + refreshInterval(previous.catalog);
+      if (now < until) return {catalog:previous.catalog, until};
     }
     const fallback = valid(previous?.catalog, date) ? previous.catalog : dates.find(c => valid(c, date));
     const last = await read(bucket, 'council-schedules/last');
@@ -59,14 +64,14 @@ export function createDailyCatalog({load, mirror, seed, datedSeeds = [], clock =
       const catalog = await load(date, [...byId.values()], new Date(now));
       if (!valid(catalog,date)) throw Error('Invalid official calendar');
       try { await save(bucket,catalog,previous,now); } catch { /* Source data is still usable. */ }
-      return {catalog, until:now + 120000};
+      return {catalog, until:now + refreshInterval(catalog)};
     } catch (err) {
       let copy;
       try { copy = await mirror?.(date); } catch { /* Mirrors may be unreachable with the council. */ }
       if (valid(copy,date)) {
         const catalog={...copy,cached:true};
         try { await save(bucket,catalog,previous,now); } catch {}
-        return {catalog,until:now+120000};
+        return {catalog,until:now + refreshInterval(catalog)};
       }
       if (!fallback) throw err;
       return {catalog:{...fallback, cached:true}, until:now + 30000};

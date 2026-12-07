@@ -159,4 +159,14 @@ assert.deepEqual(suggestions(auditVod,auditOpening).map(({heard,official}) => [h
   [['산업진흥원회에','산업진흥원에']]);
 assert.deepEqual(suggestions({...auditVod,id:'5193'},auditOpening),[]);
 assert.deepEqual(suggestions(auditVod,'산업진흥원 회의 결과를 보고합니다.'),[]);
+const reportCases = [
+  ['공공개발성책가에서 사업을 하고 있습니다.', '공공개발정책과에서 사업을 하고 있습니다.'],
+  ['지금 용정률을 600에서 800%로 높여준다니까', '지금 용적률을 600에서 800%로 높여준다니까'],
+  ['위원님께서 먼저 지리를 해주셨어요.', '위원님께서 먼저 질의를 해주셨어요.'],
+  ['제5판교 테크놀베리 타당성 용역', '제5판교 테크노밸리 타당성 용역']
+];
+for (const [input,expected] of reportCases) assert.equal(result(input),expected);
+for (const input of ['먼저 지리를 설명해 주셨어요.', '“용정률”을 600%라고 읽었습니다.', '테크놀베리라는 표기']) {
+  assert.equal(result(input),input);
+}
 console.log('PASS: meeting-default correction, protected distinctions, captured cues, raw and staff edits');

@@ -71,3 +71,60 @@ assert.equal(changed.meetings[1].playlist,null);
 const missing=await loadAgain('2026-11-26',async url=>url.includes('live_schedule.jsp')?new Response(html):new Response('',{status:404}),[old],new Date('2026-11-26T03:00:00Z'));
 assert.equal(missing.meetings[1].playlist,null);
 console.log('roster and transient recovery tests passed');
+
+const decemberDate = '2026-12-07';
+const decemberCommittees = parsed.meetings.map(item => item.committee);
+const decemberCalendar = `<div class="live_schedul">2026년 12월
+  <a class="cal-body {current_yyyymmdd:'20261207'}">7</a></div>`;
+const decemberSchedule = decemberCalendar + decemberCommittees.map(committee => `
+  <div class="schedul_infor">
+    <p class="title"><span class="txt_red">${decemberDate} :</span> 제 315회 정례회 제 2차 ${committee}</p>
+    <p class="time">방송시간 : 09:30 ~ 23:59</p>
+    <p class="infor">□&nbsp;제2차&nbsp;${committee}&nbsp;운영<br>○ 예산안 예비심사</p>
+  </div>`).join('\n');
+const makeDecemberFetcher = ({duplicate = false, otherPlayerHeading = false, playerResponse, metadataChanges = {}} = {}) => async url => {
+  if (url.includes('live_schedule.jsp')) return new Response(decemberSchedule);
+  if (url.includes('live_list.jsp')) return new Response('', {status:302, headers:{Location:'http://105.2.1.121/live/'}});
+  const id = Number(new URL(url).searchParams.get('live_no'));
+  const index = id - 2877;
+  if (url.includes('get_schedule_info_json.jsp')) {
+    const committee = duplicate && id === 2881 ? decemberCommittees[1] : decemberCommittees[index];
+    if (committee) return Response.json({live_no:id, live_day:'20261207', sub_bunru_name:committee,
+      main_bunru_no:'G0000', sub_bunru_no:`D000${index + 3}`, trans_yn:'Y', start_time:'0930', end_time:'2359',
+      contents:`□ 제2차 ${committee} 운영\n○ 예산안 예비심사`, ...metadataChanges});
+    return Response.json({live_no:id, live_day:id < 2877 ? '20261202' : '20261208'});
+  }
+  const round = otherPlayerHeading && id === 2878 ? '제3차' : '제2차';
+  const heading = `<div class="confer_view_right"><p>□&nbsp;${round}&nbsp;${decemberCommittees[index]}&nbsp;운영<br>○ 예산안 예비심사</p></div>`;
+  if (playerResponse) return playerResponse(heading);
+  return new Response(`${heading}\nsource: "https://cast.sncouncil.go.kr:4443/live/ch${index + 1}.sdp/playlist.m3u8"`);
+};
+const decemberRoster = [{id:'2859', title:'도시건설위원회'}];
+const decemberNow = new Date('2026-12-07T01:30:00Z');
+const decemberResult = await loadOfficialSchedule(decemberDate, makeDecemberFetcher(), decemberRoster, decemberNow);
+assert.deepEqual(decemberResult.meetings.map(item => [item.id, item.provider, item.playlist]),
+  decemberCommittees.map((_, index) => [String(2877 + index), 'hls', `https://cast.sncouncil.go.kr:4443/live/ch${index + 1}.sdp/playlist.m3u8`]));
+assert.ok(decemberResult.meetings.every(item => item.label === '제2차 운영'));
+const ambiguous = await loadOfficialSchedule(decemberDate, makeDecemberFetcher({duplicate:true}), decemberRoster, decemberNow);
+assert.equal(ambiguous.meetings[1].playlist, null);
+const headingMismatch = await loadOfficialSchedule(decemberDate, makeDecemberFetcher({otherPlayerHeading:true}), decemberRoster, decemberNow);
+assert.equal(headingMismatch.meetings[1].playlist, null);
+
+const decemberLoad = options => loadOfficialSchedule(decemberDate, makeDecemberFetcher(options), decemberRoster, decemberNow);
+const expectedPlaylists = decemberResult.meetings.map(item => item.playlist);
+const blockedPlayer = () => new Response('', {status:403});
+assert.deepEqual((await decemberLoad({playerResponse:blockedPlayer})).meetings.map(item => item.playlist), expectedPlaylists);
+assert.deepEqual((await decemberLoad({playerResponse:heading => new Response(heading)})).meetings.map(item => item.playlist), expectedPlaylists);
+assert.ok((await decemberLoad({playerResponse:blockedPlayer, metadataChanges:{main_bunru_no:'G9999'}})).meetings.every(item => !item.playlist));
+assert.ok((await decemberLoad({playerResponse:blockedPlayer, metadataChanges:{sub_bunru_no:'D0099'}})).meetings.every(item => !item.playlist));
+assert.ok((await decemberLoad({metadataChanges:{trans_yn:'N'}})).meetings.every(item => !item.playlist));
+assert.ok((await decemberLoad({duplicate:true, playerResponse:blockedPlayer})).meetings.every(item => item.id !== '2878' && item.id !== '2881'));
+const explicitOfficial = 'https://cast.sncouncil.go.kr:4443/live/ch8.sdp/playlist.m3u8';
+assert.ok((await decemberLoad({playerResponse:heading => new Response(`${heading}\nsource: "${explicitOfficial}"`)})).meetings.every(item => item.playlist === explicitOfficial));
+assert.ok((await decemberLoad({playerResponse:heading => new Response(`${heading}\nsource: "https://example.invalid/live/playlist.m3u8"`)})).meetings.every(item => !item.playlist));
+
+const weekend = `${decemberCalendar}<div class="schedul_infor">2026-12-06 : 생방송 일정이 없습니다.</div>`;
+assert.deepEqual(parseOfficialSchedule(weekend, '2026-12-06').meetings, []);
+assert.throws(() => parseOfficialSchedule(weekend, '2026-12-07'), /official_source_invalid/);
+assert.throws(() => parseOfficialSchedule(weekend.replace('생방송 일정이 없습니다.', '일정을 불러오지 못했습니다.'), '2026-12-06'), /official_source_invalid/);
+console.log('December schedule, player identity and empty day tests passed');

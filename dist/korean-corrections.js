@@ -39,7 +39,7 @@
 
   function correctDepartment(text) {
     // VOD 5483, 1264.5–1299.5s: invitation, introduction, and team introduction.
-    return text.replace(/(?<![\p{L}\p{M}\p{N}_"'‘“「『])자원수란과(?=장님[ \t]+나오셔서|장[ \t]+(?:[가-힣]-?){1,3}[가-힣]입니다|[ \t]+소관[ \t]*팀장을[ \t]+소개)/gu, '자원순환과');
+    return text.replace(/(?<![\p{L}\p{M}\p{N}_"'‘“「『])자원[ \t]*수란[ \t]*과(?=장(?:님)?(?:$|[\s,.;!?])|장[ \t]+(?:[가-힣]-?){1,3}[가-힣]입니다|[ \t]+소관[ \t]*팀장을[ \t]+소개)/gu, '자원순환과');
   }
 
   const sentenceBoundary = /[.!?。？！;\r\n]/u;
@@ -57,6 +57,14 @@
       if (heard.startsWith('성남')) return nameEnding.test(after) ? '성남산업진흥원' : heard;
       return agendaLead.test(before) && auditOrReport.test(after) ? '산업진흥원' : heard;
     });
+  }
+
+  function correctReportedTerms(text) {
+    return text
+      .replace(/(?<![\p{L}\p{N}_"'‘“])공공[ \t]*개발[ \t]*성책가(?=에서)/gu, '공공개발정책과')
+      .replace(/(?<![\p{L}\p{N}_"'‘“])용정률(?=(?:을|이|은)?[ \t]+\d[^.!?\r\n]{0,24}%)/gu, '용적률')
+      .replace(/(먼저[ \t]+)지리(?=를[ \t]*해[ \t]*주셨)/gu, '$1질의')
+      .replace(/(제?[ \t]*[0-9]+[ \t]*판교[ \t]*)테크(?:노|놀)베리(?=[ \t]+타당성)/gu, '$1테크노밸리');
   }
 
   function correct(input) {
@@ -88,7 +96,7 @@
       previous = position;
     }
     result += original.slice(cursor);
-    result = correctIndustryAgency(correctDepartment(correctOfficialInquiry(correctCompletion(result))));
+    result = correctReportedTerms(correctIndustryAgency(correctDepartment(correctOfficialInquiry(correctCompletion(result)))));
     return {text: result, changed: result !== original};
   }
   return Object.freeze({correct});

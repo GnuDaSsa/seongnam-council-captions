@@ -1,6 +1,12 @@
 // Read the public schedule without executing page scripts or accepting user-supplied origins.
 const ORIGIN='https://cast.sncouncil.go.kr';
 const LIMIT=1024*1024;
+const OFFICIAL_PLAYLIST=/^https:\/\/cast\.sncouncil\.go\.kr:4443\/live\/[A-Za-z0-9_.-]+\/playlist\.m3u8$/;
+// The official players for 2856–2859 and 2877–2880 use the same standing committee channels.
+const COMMITTEE_CHANNELS=new Map([
+  ['D0003',['행정교육위원회',1]], ['D0004',['경제환경위원회',2]],
+  ['D0005',['문화복지체육위원회',3]], ['D0006',['도시건설위원회',4]],
+]);
 const clean=s=>s.replace(/<br\s*\/?\s*>/gi,'\n').replace(/<[^>]*>/g,'').replace(/&nbsp;|&#160;/gi,' ').replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(Number(n))).replace(/&amp;/gi,'&').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>').replace(/\r/g,'').split('\n').map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean).join('\n');
 function validateDate(date) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('invalid_date');
@@ -23,6 +29,17 @@ async function read(fetcher,url) {
   } finally {clearTimeout(timer);}
 }
 function extract(html,cls) {return html.match(new RegExp(`<p\\b[^>]*class=["'][^"']*\\b${cls}\\b[^"']*["'][^>]*>([\\s\\S]*?)<\\/p\\s*>`,'i'))?.[1] ?? null;}
+function meetingHeading(text,committee) {
+  return clean(text).split('\n',1)[0].replace(/^□\s*/,'').replace(committee,' ').replace(/\s+/g,' ').trim();
+}
+function matchesHeading(text,meeting) {
+  return meetingHeading(text,meeting.committee).replace(/\s/g,'')===meeting.label.replace(/\s/g,'');
+}
+function committeePlaylist(metadata,meeting) {
+  const channel=COMMITTEE_CHANNELS.get(metadata.sub_bunru_no);
+  if (!meeting.label || metadata.trans_yn!=='Y' || metadata.main_bunru_no!=='G0000' || channel?.[0]!==meeting.committee) return null;
+  return `${ORIGIN}:4443/live/ch${channel[1]}.sdp/playlist.m3u8`;
+}
 export function parseOfficialSchedule(html,date,roster=[]) {
   validateDate(date);
   const [year,month,day]=date.split('-');
@@ -31,6 +48,9 @@ export function parseOfficialSchedule(html,date,roster=[]) {
   const blocks=[...html.matchAll(/<div\b[^>]*class=["'][^"']*\bschedul_infor\b[^"']*["'][^>]*>([\s\S]*?)<\/div\s*>/gi)];
   const hasDay=new RegExp(`current_yyyymmdd:\\s*['"]${year}${month}${day}['"]`).test(html);
   if (!blocks.length && hasDay) throw new Error('official_source_invalid');
+  if (!hasDay && blocks.length===1 && clean(blocks[0][1])===`${date} : 생방송 일정이 없습니다.`) {
+    return {date,schedule,sessionTitle:null,meetings:[]};
+  }
   const records=Array.isArray(roster)?roster:(roster?.meetings||[]);
   const meetings=blocks.map((m,index)=>{
     const titleRaw=extract(m[1],'title'),timeRaw=extract(m[1],'time'),infoRaw=extract(m[1],'infor');
@@ -41,7 +61,7 @@ export function parseOfficialSchedule(html,date,roster=[]) {
     const committee=fullTitle.match(/([^\s]*위원회|본회의)\s*$/)?.[1];
     const times=time.match(/(\d{2}:\d{2})\s*~\s*(\d{2}:\d{2})/);
     if(!committee||!times||times.slice(1).some(t=>Number(t.slice(0,2))>23||Number(t.slice(3))>59)) throw new Error('official_source_invalid');
-    const lines=info.split('\n'); const label=(lines[0]||'').replace(/^□\s*/,'').replace(committee,'').trim();
+    const lines=info.split('\n'); const label=meetingHeading(lines[0],committee);
     const agenda=[]; for(const line of lines.slice(1)) {
       for(const part of line.split(/(?=【)|(?=•)/)) {let x=part.replace(/^[•\s]+/,'').trim(); if(!x||/유튜브|youtube\.com/i.test(x)) continue; x=x.replace(/^【([^】]+)】\s*(?:\(외청\))?$/,'$1').trim(); if(x) agenda.push(x);}
     }
@@ -77,9 +97,10 @@ export async function loadOfficialSchedule(date,fetcher=fetch,roster=[],now=new 
       } catch (error) { if(error?.message!=='official_source_missing' && !(error instanceof SyntaxError)) transient.add(id); } // Individual failures do not erase the calendar.
       cache.set(id,item); return item;
     }
-    function choices(meeting) {return [...cache.values()].filter(x=>x && x.live_day===target && x.sub_bunru_name===meeting.committee && x.start_time===meeting.scheduledAt.slice(11,16).replace(':','') && x.end_time===meeting.endsAt.slice(11,16).replace(':','') && (!meeting.label || String(x.contents||'').includes(meeting.label)));}
+    function choices(meeting) {return [...cache.values()].filter(x=>x && x.live_day===target && x.sub_bunru_name===meeting.committee && x.start_time===meeting.scheduledAt.slice(11,16).replace(':','') && x.end_time===meeting.endsAt.slice(11,16).replace(':','') && (!meeting.label || matchesHeading(String(x.contents||''),meeting)));}
     // Revalidate IDs saved in the ledger, including IDs from the same date.
-    await Promise.all([...new Set(ids)].slice(0,12).map(candidate));
+    const calendarIds=result.meetings.map(x=>x.id).filter(id=>/^[1-9]\d{0,7}$/.test(id)).map(Number);
+    await Promise.all([...new Set([...calendarIds,...ids])].slice(0,12).map(candidate));
     // A public list is useful when the official endpoint actually serves it.
     try {
       const live=await read(fetcher,`${ORIGIN}/live/live_list.jsp`);
@@ -112,29 +133,38 @@ export async function loadOfficialSchedule(date,fetcher=fetch,roster=[],now=new 
       }
     }
     function previous(meeting) {
-      const rows=records.filter(x=>x.id && /^\d+$/.test(String(x.id)) && (x.committee||x.title)===meeting.committee && x.scheduledAt===meeting.scheduledAt && x.endsAt===meeting.endsAt && (x.label||'')===meeting.label && JSON.stringify(x.agenda||[])===JSON.stringify(meeting.agenda) && Boolean(x.allExternal)===Boolean(meeting.allExternal) && (x.externalBroadcastUrl||x.externalBroadcastPage||null)===(meeting.externalBroadcastUrl||null) && x.officialPage===`${ORIGIN}/live/flashPlayer.jsp?live_no=${x.id}` && /^https:\/\/cast\.sncouncil\.go\.kr:4443\/live\/[A-Za-z0-9_.-]+\/playlist\.m3u8$/.test(x.playlist||''));
+      const rows=records.filter(x=>x.id && /^\d+$/.test(String(x.id)) && (x.committee||x.title)===meeting.committee && x.scheduledAt===meeting.scheduledAt && x.endsAt===meeting.endsAt && matchesHeading(x.label||'',meeting) && JSON.stringify(x.agenda||[])===JSON.stringify(meeting.agenda) && Boolean(x.allExternal)===Boolean(meeting.allExternal) && (x.externalBroadcastUrl||x.externalBroadcastPage||null)===(meeting.externalBroadcastUrl||null) && x.officialPage===`${ORIGIN}/live/flashPlayer.jsp?live_no=${x.id}` && OFFICIAL_PLAYLIST.test(x.playlist||''));
       return rows.length===1?rows[0]:null;
     }
-    for(const meeting of result.meetings) {
+    await Promise.all(result.meetings.map(async meeting=>{
       const prior=previous(meeting);
       const matches=choices(meeting);
       if(matches.length!==1) {
         if(matches.length===0 && prior && transient.has(Number(prior.id))) Object.assign(meeting,{id:String(prior.id),officialPage:prior.officialPage,provider:'hls',source:prior.officialPage,playlist:prior.playlist});
-        continue;
+        return;
       }
-      meeting.id=String(matches[0].live_no);
+      const metadata=matches[0];
+      meeting.id=String(metadata.live_no);
       meeting.officialPage=`${ORIGIN}/live/flashPlayer.jsp?live_no=${meeting.id}`;
-      if(meeting.allExternal) continue;
+      if(meeting.allExternal || metadata.trans_yn==='N') return;
+      const fallback=committeePlaylist(metadata,meeting);
+      let playlist=fallback;
       try {
         const html=await read(fetcher,meeting.officialPage);
-        const h=clean(html.match(/<div\b[^>]*class=["'][^"']*\bconfer_view_right\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1]||'');
-        if(!h.includes(meeting.committee) || (meeting.label && !h.includes(meeting.label))) continue;
-        const source=html.match(/^[ \t]*source\s*:\s*["'](https:\/\/cast\.sncouncil\.go\.kr:4443\/live\/[A-Za-z0-9_.-]+\/playlist\.m3u8)["']/m)?.[1];
-        if(source) Object.assign(meeting,{provider:'hls',source:meeting.officialPage,playlist:source});
+        const playerHeading=clean(html.match(/<div\b[^>]*class=["'][^"']*\bconfer_view_right\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1]||'').split('\n',1)[0];
+        if(playerHeading && (!playerHeading.includes(meeting.committee) || (meeting.label && !matchesHeading(playerHeading,meeting)))) return;
+        const sources=[...html.matchAll(/^[ \t]*source\s*:\s*["']([^"'\r\n]+)["'][ \t]*(?=[,;}]|$)/gm)];
+        if(sources.length>1) return;
+        const source=sources[0]?.[1];
+        if(source) {
+          if(!OFFICIAL_PLAYLIST.test(source) || (!playerHeading && source!==fallback)) return;
+          playlist=source;
+        }
       } catch (error) {
-        if(error?.message!=='official_source_missing' && prior && String(prior.id)===meeting.id) Object.assign(meeting,{provider:'hls',source:prior.officialPage,playlist:prior.playlist});
+        if(!playlist && error?.message!=='official_source_missing' && prior && String(prior.id)===meeting.id) playlist=prior.playlist;
       }
-    }
+      if(playlist) Object.assign(meeting,{provider:'hls',source:meeting.officialPage,playlist});
+    }));
   }
   return result;
 }
