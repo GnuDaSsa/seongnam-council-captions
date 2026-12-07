@@ -253,21 +253,33 @@
     if (cue.rejected || window.CouncilQuality?.repeated(text)) return '[음성 재확인 필요]';
     const isDraft = cue.stage === 'draft' || cue.stage === 'draft_retained';
     let display = (isDraft && cue.draftDisplayText) || text;
-    if (track === 'personal' && cue.source === 'local' && cue.meetingId === '5554' && String(meeting?.id) === '5554' &&
-      Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.start < 176 && cue.end > 168 && cue.end > cue.start) {
-      display = correctReportedChairTitle(display);
+    if (track === 'personal' && cue.source === 'local' && cue.meetingId === '5554' && String(meeting?.id) === '5554') {
+      display = correctReportedVodWording(display,cue);
     }
     return window.CouncilKoreanCorrections?.correct(display).text || display;
   }
-  function correctReportedChairTitle(text) {
-    // VOD 5554 at 172.5s. Preserve quotations and discussion of the transcription itself.
-    const titleOrQuote = /"[^"\r\n]*"?|'[^'\r\n]*'?|“[^”\r\n]*”?|‘[^’\r\n]*’?|「[^」\r\n]*」?|『[^』\r\n]*』?|(?<![\p{L}\p{M}\p{N}_])(김보석[ \t]+)의원장님(?![\p{L}\p{M}\p{N}_])/gu;
-    const discussion = /오인식|오타|잘못[ \t]*(?:적|쓴|읽|부르|인식|기록|표기)|(?:호칭|표기|철자|발음)(?:의)?[ \t]*(?:오류|교정|수정|정정)/u;
-    return text.replace(titleOrQuote,(match,name,index,original)=>{
-      if (!name) return match;
+  // The intervals cover each reported cue and its verified wording in the official VOD.
+  const vodQuotedText = /"[^"\r\n]*"?|'[^'\r\n]*'?|“[^”\r\n]*”?|‘[^’\r\n]*’?|「[^」\r\n]*」?|『[^』\r\n]*』?/u;
+  const vodWordingDiscussion = /오인식|오타|잘못[ \t]*(?:적|쓴|읽|부르|인식|기록|표기)|(?:호칭|용어|표기|철자|발음)(?:의)?[ \t]*(?:오류|교정|수정|정정)/u;
+  const vod5554Wording = [
+    [168,176,/김보석[ \t]+의원장님/u, match=>match.replace('의원장님','위원장님')],
+    [314,321,/성남시 시정문이 더/u, ()=>'성남시 시정모니터'],
+    [445,454,/새해 인사해(?=[ \t,，·ㆍ:：]*(?:(?:및|그리고)[ \t]+)?소통[ \t]*라이브)/u, ()=>'새해 인사회'],
+    [694,701,/생생수품 편장투어/u, ()=>'생생소통 현장투어'],
+    [2518,2526,/생생포착 문의더린 현황표/u, ()=>'생생포착모니터링 현황표']
+  ].map(([start,end,heard,correct])=>({
+    start,end,correct,
+    pattern:new RegExp(vodQuotedText.source + String.raw`|(?<![\p{L}\p{M}\p{N}_])(${heard.source})(?![\p{L}\p{M}\p{N}_])`,'gu')
+  }));
+  function correctReportedVodWording(text,cue) {
+    if (!Number.isFinite(cue.start) || !Number.isFinite(cue.end) || cue.end<=cue.start) return text;
+    const rule=vod5554Wording.find(({start,end})=>cue.start<end && cue.end>start);
+    if (!rule) return text;
+    return text.replace(rule.pattern,(match,heard,index,original)=>{
+      if (!heard) return match;
       const before = original.slice(0,index).split(/[.!?。？！\r\n]/u).at(-1);
       const after = original.slice(index+match.length).split(/[.!?。？！\r\n]/u,1)[0];
-      return discussion.test(before) || discussion.test(after) ? match : name+'위원장님';
+      return vodWordingDiscussion.test(before) || vodWordingDiscussion.test(after) ? match : rule.correct(heard);
     });
   }
   function malformedCueText(cue) {

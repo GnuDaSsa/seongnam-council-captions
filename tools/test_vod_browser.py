@@ -162,7 +162,7 @@ with server() as base, sync_playwright() as p:
 
     check_replacement_character()
 
-    def check_reported_chair_title():
+    def check_reported_vod_wording():
         raw = '김보석 의원장님, 발언을 이어가겠습니다.'
         corrected = '김보석 위원장님, 발언을 이어가겠습니다.'
         vod_id = '5554'
@@ -200,14 +200,52 @@ with server() as base, sync_playwright() as p:
             emit_personal(chair,start,text)
         expect(chair.locator('.vod-cue-text')).to_have_text(
             [text for _,text in sorted([*protected,(170,corrected)])])
+
+        terminology = [
+            (314, '성남시 시정문이 더', '성남시 시정모니터', ' 운영 예산 1,300만 원입니다.', 322),
+            (447, '새해 인사해', '새해 인사회', ' 소통라이브에서 안내했습니다.', 454),
+            (694, '생생수품 편장투어', '생생소통 현장투어', ' 관련 자료입니다.', 710),
+            (2520, '생생포착 문의더린 현황표', '생생포착모니터링 현황표', ', 24건입니다.', 2530)
+        ]
+        for start,heard,confirmed,suffix,outside in terminology:
+            chair.evaluate("document.getElementById('vod-video').play()")
+            emit_personal(chair,start,heard+suffix)
+            target = chair.locator('.vod-cue').filter(has_text=confirmed+suffix)
+            expect(target.locator('.vod-cue-text')).to_have_text(confirmed+suffix)
+            expect(chair.locator('#vod-caption-now > .vod-now-text')).to_have_text(confirmed+suffix)
+            target.click()
+            assert chair.evaluate('window.reportedVodCaption.quote') == confirmed+suffix
+            assert chair.evaluate('window.reportedVodCaption.rawQuote') == heard+suffix
+
+            quoted = '“'+heard+'”으로 잘못 표기했습니다.'
+            emit_personal(chair,start+1,quoted)
+            expect(chair.locator('.vod-cue-text').last).to_have_text(quoted)
+            emit_personal(chair,start+2,confirmed+suffix)
+            expect(chair.locator('.vod-cue-text').last).to_have_text(confirmed+suffix)
+            emit_personal(chair,outside,heard+suffix)
+            expect(chair.locator('.vod-cue-text').last).to_have_text(heard+suffix)
+        emit_personal(chair,450,'먼저 새해 인사해.')
+        emit_personal(chair,451,'먼저 새해 인사해. 소통 라이브로 넘어갑니다.')
+        emit_personal(chair,452,'새해 인사해, 및 소통 라이브에서 안내했습니다.')
+        emit_personal(chair,453,'“새해 인사해 소통라이브에서 안내했습니다.”')
+        emit_personal(chair,460,'먼저 새해 인사해.')
+        caption_list = chair.locator('#vod-captions')
+        expect(caption_list.get_by_text('먼저 새해 인사해.',exact=True)).to_have_count(2)
+        expect(caption_list.get_by_text('먼저 새해 인사해. 소통 라이브로 넘어갑니다.',exact=True)).to_have_count(1)
+        expect(caption_list.get_by_text('새해 인사회, 및 소통 라이브에서 안내했습니다.',exact=True)).to_have_count(1)
+        expect(caption_list.get_by_text('“새해 인사해 소통라이브에서 안내했습니다.”',exact=True)).to_have_count(1)
+
         chair.locator('#vod-meeting-select').select_option('5483')
         start_personal(chair,2)
         emit_personal(chair,170,raw)
         expect(chair.locator('.vod-cue-text')).to_have_text(raw)
+        for start,heard,_,suffix,_ in terminology:
+            emit_personal(chair,start,heard+suffix)
+            expect(chair.locator('.vod-cue-text').last).to_have_text(heard+suffix)
         chair.close()
-        print('PASS: #25 chair title correction only applies to local VOD 5554 display')
+        print('PASS: #25 sourced title and terminology only change the matching local VOD 5554 windows')
 
-    check_reported_chair_title()
+    check_reported_vod_wording()
 
     def check_repeated_numeric_groups():
         vod_id = '5554'
