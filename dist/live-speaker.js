@@ -981,6 +981,25 @@
     if (opening || agenda || decision) return {name:'',role:'의사진행자',confidence:'medium',
       method:'회의 개의·안건 상정·의결을 직접 알린 문장 (실명 미확인)',evidence:[idOf(cue)]};
   }
+  function committeeVoteRole(meeting,cue,gaps) {
+    const words = textOf(cue);
+    if (!['player','tab'].includes(cue.capture) || !/[가-힣]+위원회/u.test(clean(meeting.title)) ||
+      !Number.isFinite(captureTime(cue.observedAt)) || !(number(cue,'end')>number(cue,'start')) ||
+      !words || clean(cue.rawText)!==words || uncertain(cue) || (cue.flags || []).some(flag=>acousticBadFlags.has(flag)) ||
+      gapTouches(cue,cue,gaps) || QUOTED.test(words) ||
+      /[?？“”‘’"'「」『』]|의사록|회의록|연습|예시|인용|낭독|예를\s*들|가령|가정|당시|그때|과거|지난\s*(?:회의|번|표결)|(?:라고|라며)\s*(?:했|하였|말|전하)/u.test(words)) return;
+    const text=words.replace(/\s/g,'').replace(/[.!。！]+$/u,'');
+    if (/[.!。！]/u.test(text)) return;
+    const formalAction=/(?:표결을(?:(?:실시|진행|개시)(?:하도록)?|하도록)?하겠습니다|표결에부치겠습니다)$/u;
+    const formalOpening=/^(?:(?:그러면|그럼|지금부터|이제)[,，]?){0,2}(?:(?:본|해당|이)?(?:안건|삭감안|수정안|예산안|동의안)(?:에대한|을대상으로)|가부(?:를)?결정(?:을위한|하기위해))?표결(?:을|에)/u;
+    const dividedOpinion=/(?:의견이(?:나뉘어|나뉘어져|나누어져|나눠져|갈려)있(?:으므로|어서)|의견이일치하지않(?:으므로|아)|이견이있(?:으므로|어)|이의가있(?:으므로|어))[,，]?/u;
+    const ballot = formalAction.test(text) && (formalOpening.test(text) || dividedOpinion.test(text)) ||
+      dividedOpinion.test(text) && /가(?:부|구)결정을위한표결의폐결을하도록하겠습니다$/u.test(text);
+    const voteCall = /^(?:(?:먼저|그러면|그럼)[,，]?)?(?:(?:본(?:안건|삭감안|수정안|예산안|동의안)|해당(?:안건|삭감안)|원안)에(?:대하여|대해)?)?(?:찬성|반대)하(?:시는|실)(?:의원|위원)님(?:들)?(?:은|께서는)?[,，]?(?:거수(?:하여|해)|손을들어)(?:주시기바랍니다|주십시오)$/u.test(text) ||
+      /^본사과만에대하여찬상하시는의원님은그수하여주시기바랍니다$/u.test(text);
+    if (ballot || voteCall) return {name:'',role:'의사진행자',confidence:'medium',basis:'committee-vote-procedure',
+      method:'표결 실시를 알리거나 위원에게 거수를 요청한 진행 문구 (실명 미확인)',evidence:[idOf(cue)]};
+  }
   function attribute(meeting,cues,observations=[],gaps=[]) {
     const result={};
     if (!meeting||!Array.isArray(cues)||!speakerReview?.guesses) return result;
@@ -991,6 +1010,8 @@
     const mayUsePriorStaff=staffIntroductionGate(ordered,safeGaps);
     for (let ix=0;ix<ordered.length;ix++) {
       const {id,cue}=ordered[ix],candidate=raw[id],previous=ix?ordered[ix-1].cue:null;
+      const vote = committeeVoteRole(meeting,cue,safeGaps);
+      if (vote) { result[id]=vote; continue; }
       if (clean(meeting.title).includes('본회의') && podiumCall.test(textOf(cue)) && !uncertain(cue) &&
           !(cue.flags || []).some(flag=>acousticBadFlags.has(flag))) {
         result[id]={name:'',role:'의사진행자',confidence:'medium',method:'본회의에서 다음 발언자를 부르는 진행 문구 (실명 미확인)',evidence:[id]};
@@ -1048,6 +1069,7 @@
     dialogueTurns(meeting,ordered,result,observations,safeGaps);
     for (let i=0;i<ordered.length;i++) {
       const {cue,id}=ordered[i], previous=i ? ordered[i-1].cue : null;
+      if (result[id]?.basis==='committee-vote-procedure') continue;
       const elected=electedChairIntro(meeting,cue,ordered,visible.get(id),safeGaps);
       const registered=!ocrConflicts.has(id) && registeredStaffIntro(meeting,cue,previous,ordered,safeGaps,visible.get(id),mayUsePriorStaff);
       const official = elected || rosterStaffIntro(meeting,cue,visible.get(id),mayUsePriorStaff) || registered ||

@@ -1,3 +1,4 @@
+const {test} = require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
@@ -465,3 +466,59 @@ console.log('PASS live speaker attribution: actual 2853 turns, self-intros, staf
   assert.equal(accepted[anchor.id]?.name,'장미라');
   assert.equal(accepted[continuation.id]?.name,'장미라');
 }
+
+test('live committee voting language identifies only the procedural role', () => {
+  const m = {id:'2878',title:'경제환경위원회',members:['정연화']};
+  const base = Date.parse('2026-12-07T06:28:43Z');
+  const live = (id,sec,text,flags=[]) => ({...cue(id,text,sec,sec+14,flags,new Date(base+sec*1000).toISOString()),
+    rawText:text,capture:'player'});
+  const explanation = live('budget',0,'죄송합니다. 해외 방산 전시회 단체 참가지원 국회 업무비 여비 1950만 원 중 975만 원.');
+  const division = live('division',16,'총 6건 10535만 원 삭감에 대하여 의견이 나눠져 있으므로 가구결정을 위한 표결의 폐결을 하도록 하겠습니다.',['number']);
+  const hands = live('hands',32,'본사과만에 대하여 찬상하시는 의원님은 그수하여 주시기 바랍니다.');
+  const result = attribute(m,[explanation,division,hands]);
+  assert.equal(result.budget,undefined);
+  for (const row of [division,hands]) {
+    assert.equal(result[row.id]?.role,'의사진행자');
+    assert.equal(result[row.id]?.name,'');
+    assert.deepEqual(result[row.id]?.evidence,[row.id]);
+    assert.equal(row.text,row.rawText);
+  }
+  for (const wording of [
+    '의견이 나뉘어 있으므로 가부 결정을 위한 표결을 실시하겠습니다.',
+    '지금부터 본 안건에 대한 표결을 실시하겠습니다.',
+    '찬성하시는 위원님은 거수하여 주시기 바랍니다.',
+    '본 삭감안에 반대하시는 위원님께서는 손을 들어 주십시오.'
+  ]) assert.equal(attribute(m,[live('formal',0,wording)]).formal?.role,'의사진행자',wording);
+
+  const intro = live('intro',0,'정연화 의원입니다. 예산 집행부터 설명해 주세요.');
+  const next = live('next',48,'과장님, 인건비를 어떻게 집행했습니까?');
+  const afterTurn = attribute(m,[intro,division,hands,next]);
+  assert.equal(afterTurn.intro?.name,'정연화');
+  assert.equal(afterTurn.division?.name,'');
+  assert.equal(afterTurn.hands?.name,'');
+  assert.notEqual(afterTurn.next?.name,'정연화','a vote ends the prior named floor');
+  assert.equal(attribute(m,[{...hands,capture:'tab'}]).hands?.role,'의사진행자');
+});
+
+test('live committee voting rule abstains on quotations, uncertainty and missing audio', () => {
+  const m = {id:'2878',title:'경제환경위원회',members:['정연화']};
+  const clock = '2026-12-07T06:29:15Z';
+  const live = (text,flags=[]) => ({...cue('test',text,0,14,flags,clock),rawText:text,capture:'player'});
+  const vote = '본 삭감안에 찬성하시는 위원님은 거수하여 주시기 바랍니다.';
+  for (const text of [
+    '그때 찬성하시는 위원님은 거수하여 주시기 바랍니다.',
+    '지난 회의에서 의견이 나뉘어 있으므로 표결을 하겠습니다.',
+    '예를 들어 찬성하시는 위원님은 거수하여 주시기 바랍니다.',
+    '“'+vote+'”',
+    '본 삭감안에 찬성하시는 위원님은 거수하셨습니까?',
+    '의견이 나뉘어 있습니다. 다음 예산부터 논의하겠습니다.',
+    '본 안건을 가결하기 위해 이 부분을 설명하겠습니다.'
+  ]) assert.notEqual(attribute(m,[live(text)]).test?.role,'의사진행자',text);
+  for (const flag of ['mixed','overlap','severe_uncertainty','low_confidence','audio_gap']) {
+    assert.notEqual(attribute(m,[live(vote,[flag])]).test?.role,'의사진행자',flag);
+  }
+  assert.notEqual(attribute(m,[{...live(vote),rawText:'위원들이 지난번 거수했습니다.'}]).test?.role,'의사진행자');
+  assert.notEqual(attribute(m,[live(vote)],[],[{start:'2026-12-07T06:29:16Z',end:'2026-12-07T06:29:17Z'}]).test?.role,'의사진행자');
+  assert.notEqual(attribute(m,[{...live(vote),capture:undefined}]).test?.role,'의사진행자');
+  assert.notEqual(attribute(m,[{...live('이 제품은 정말 비싸 보입니다.'),capture:'tab'}]).test?.role,'의사진행자');
+});

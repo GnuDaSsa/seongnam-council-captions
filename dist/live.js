@@ -772,7 +772,7 @@
           start=Math.max(lastEnd,start+(captureOffset ?? priorEnd));
           end=start+duration;
         }
-        localCues.push({id:String(localCues.length+1),start,end,observedAt:cue.observedAt,text:cue.text,rawText:cue.rawText || cue.text,rejected:cue.rejected,flags:cue.flags || []}); updateLocalSpeakers(); el('local-save').disabled = false; el('local-save-txt').disabled = false; render(localCues);
+        localCues.push({id:String(localCues.length+1),start,end,observedAt:cue.observedAt,capture:which,text:cue.text,rawText:cue.rawText || cue.text,rejected:cue.rejected,flags:cue.flags || []}); updateLocalSpeakers(); el('local-save').disabled = false; el('local-save-txt').disabled = false; render(localCues);
       }, onStatus: text => { if (session === generation) report(`${independent?'브라우저 자체 자막':'개인 자막'} · ${text}`); },
       onEnd: reason => {
         release?.();

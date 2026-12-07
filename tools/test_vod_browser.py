@@ -211,7 +211,9 @@ with server() as base, sync_playwright() as p:
             (4308, '김혁이 형', '김혜경', ', SNS 홍보팀장입니다.', 4316),
             (5031, '지난 호흡과 키레프 호흡', '지난호까지 PDF 보기', ', 시정, 소식, 시정, 동정 메뉴가 있습니다.', 5038),
             (5392, '김정현입니다', '김주현 위원입니다', '. 수감 자료 8쪽하고 9쪽 보면요.', 5403),
-            (6229, '미스터로 되어서', '미스터트롯에 대해서', ' 홍보를 했다.', 6236)
+            (6229, '미스터로 되어서', '미스터트롯에 대해서', ' 홍보를 했다.', 6236),
+            (6476, '저동TV에서는', 'TV조선은', ' 총편 밀도 보고.', 6482),
+            (6571, '오케이 비싼', 'KBS는', ' … 이 기준은 누가 주는 거예요? 5,000원입니다.', 6577)
         ]
         for start,heard,confirmed,suffix,outside in terminology:
             chair.evaluate("document.getElementById('vod-video').play()")
@@ -270,6 +272,10 @@ with server() as base, sync_playwright() as p:
         emit_personal(chair,6233,'“미스터로 되어서 홍보를 했다.”')
         expect(caption_list.get_by_text('미스터로 되어서 이야기를 이어갔다.',exact=True)).to_have_count(1)
         expect(caption_list.get_by_text('“미스터로 되어서 홍보를 했다.”',exact=True)).to_have_count(1)
+        emit_personal(chair,6574,'오케이 비싼 가격이네요. 이 기준은 누가 정했나요?')
+        emit_personal(chair,6575,'“오케이 비싼, 이 기준은 누가 주는 거예요?”')
+        expect(caption_list.get_by_text('오케이 비싼 가격이네요. 이 기준은 누가 정했나요?',exact=True)).to_have_count(1)
+        expect(caption_list.get_by_text('“오케이 비싼, 이 기준은 누가 주는 거예요?”',exact=True)).to_have_count(1)
 
         chair.locator('#vod-meeting-select').select_option('5483')
         start_personal(chair,2)
