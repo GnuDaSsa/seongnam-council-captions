@@ -96,6 +96,71 @@ with server() as base, sync_playwright() as p:
         elif '/tab-captions.js' in url: r.fulfill(content_type='text/javascript',body="window.CouncilTabCapture={async startPlayer(o){window.captureArgs=o},stop(){window.stopped=(window.stopped||0)+1;window.captureArgs?.onEnd()}}")
         elif 'cast.sncouncil.go.kr' in url or 'youtube.com' in url: r.abort()
         else: r.continue_()
+
+    def check_replacement_character():
+        vod_id = '5554'
+        media = {**catalog['meetings'][0], 'id':vod_id, 'cues':[],
+                 'officialPage':f'https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no={vod_id}'}
+        broken = browser.new_page()
+        broken.add_init_script(media_stub + transcript_stub)
+        broken.route('**/*',route)
+        broken.route('**/data/vod-catalog.json',lambda r:r.fulfill(json={'meetings':[media]}))
+        broken.goto(base+f'?vod={vod_id}&asr=hybrid',wait_until='domcontentloaded')
+        expect(broken.locator('#vod-meeting-select')).to_have_value(vod_id)
+        start_personal(broken,1)
+        finish_transcript(broken,0,200,official_transcript(vod_id,[]))
+        broken.evaluate('''() => {
+          window.cuesSentToReference = [];
+          window.CouncilVodSpeaker = {assess(_meeting, cue) {
+            window.cuesSentToReference.push(cue.text); return undefined;
+          }};
+        }''')
+
+        def emit(callback, identifier, start, text, stage=None, **fields):
+            if stage is not None:
+                fields['stage'] = stage
+            broken.evaluate('''([callback, cue]) => {
+              const video = document.getElementById('vod-video');
+              video.currentTime = cue.start + 1;
+              window.captureArgs[callback](cue);
+            }''', [callback, {'id':identifier,'start':start,'end':start+5,'text':text,**fields}])
+
+        def row(identifier):
+            return broken.locator(f'.vod-cue[data-cue-id$="-{identifier}"] .vod-cue-text')
+
+        corrupt = '동으로 전달�해서 동에서 …'
+        review = '[음성 재확인 필요]'
+        emit('onCue','standalone',523,corrupt)
+        expect(row('standalone')).to_have_text(review)
+        expect(broken.locator('#vod-caption-now > .vod-now-text')).to_have_text(review)
+        assert not broken.evaluate('text => window.cuesSentToReference.includes(text)',corrupt)
+
+        emit('onCue','broken',523,corrupt,'draft')
+        expect(row('standalone')).to_have_count(0)
+        expect(row('broken')).to_have_text(review)
+        expect(broken.locator('#vod-caption-now > .vod-now-text')).to_have_text(review)
+
+        neighbor = '예산안을 심사하겠습니다.'
+        emit('onCue','neighbor',529,neighbor,'draft')
+        emit('onCorrection','neighbor',529,corrupt,'refined')
+        emit('onCorrection','neighbor',529,'다른 문장입니다.','refined',rawText=corrupt)
+        expect(row('neighbor')).to_have_text(neighbor)
+        expect(broken.locator('#vod-caption-now > .vod-now-text')).to_have_text(neighbor)
+
+        repaired = '다음 순서로 진행하겠습니다.'
+        emit('onCorrection','broken',523,repaired,'refined')
+        expect(row('broken')).to_have_text(repaired)
+        expect(broken.locator('#vod-caption-now > .vod-now-text')).to_have_text(repaired)
+
+        emit('onCue','raw',535,neighbor,rawText=corrupt)
+        expect(row('raw')).to_have_text(review)
+        emit('onCue','display',541,neighbor,'draft',displayText=corrupt)
+        expect(row('display')).to_have_text(review)
+        assert '\ufffd' not in broken.locator('#vod-captions').inner_text()
+        broken.close()
+        print('PASS: #26 malformed local VOD hides corrupted text and accepts clean refinement')
+
+    check_replacement_character()
     page.route('**/*',route)
     page.goto(base,wait_until='domcontentloaded')
     page.locator('#tab-vod').click()

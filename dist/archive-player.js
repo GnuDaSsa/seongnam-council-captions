@@ -77,6 +77,7 @@
       : '영상을 재생한 뒤 ‘음성 인식 시작’을 누르세요.';
   }
   function referenceDecision(cue, context) {
+    if (cue.malformedText) return;
     const aligned = window.CouncilVodSpeaker?.assess(meeting,cue);
     if (aligned) return aligned;
     const official=reference && window.CouncilVodTranscript?.assess(meeting,cue,reference,context);
@@ -112,12 +113,12 @@
     else Object.assign(item,item.hybridRefinement,{stage:'refined',speaker:after,speakerConflict:false});
   }
   function liveContext(context, cue) {
-    const lastBreak=context.findLastIndex(row=>row!==cue && (!generated.includes(row) || row.speakerConflict));
+    const lastBreak=context.findLastIndex(row=>row!==cue && (!generated.includes(row) || row.speakerConflict || row.malformedText));
     return context.slice(lastBreak+1);
   }
   function attachedPredicate(cue) {
     const accepts=window.CouncilVodTranscript?.attachedPredicate;
-    return !!(cue && accepts && (accepts(cue) ||
+    return !!(cue && !cue.malformedText && accepts && (accepts(cue) ||
       (cue.hybridRefinement && accepts({...cue,...cue.hybridRefinement}))));
   }
   function speakerContextFor(cue) {
@@ -147,7 +148,7 @@
     const prior=cue && captureContexts.get(cue)?.at(-2);
     if (!prior || followingCue.get(prior)!==cue || !generated.includes(prior)) return;
     prior.laterSpeaker=undefined;
-    if (!reference || prior.speaker || prior.speakerConflict || cue.speakerConflict || !cue.speaker?.officialReference ||
+    if (!reference || prior.speaker || prior.speakerConflict || prior.malformedText || cue.speakerConflict || cue.malformedText || !cue.speaker?.officialReference ||
         !generated.includes(cue) || referenceDecision(prior,speakerContextFor(prior))?.blocked) return;
     prior.laterSpeaker=window.CouncilVodTranscript?.previousSpeaker?.(meeting,prior,cue,reference);
   }
@@ -243,6 +244,9 @@
     const isDraft = cue.stage === 'draft' || cue.stage === 'draft_retained';
     const display = (isDraft && cue.draftDisplayText) || text;
     return window.CouncilKoreanCorrections?.correct(display).text || display;
+  }
+  function malformedCueText(cue) {
+    return [cue.text,cue.rawText,cue.displayText].some(text=>typeof text==='string' && text.includes('\uFFFD'));
   }
   function speaker(cue) {
     if (typeof cue.speaker === 'string' && cue.speaker.trim()) {
@@ -533,10 +537,14 @@
         onCue: cue => {
           if (!capture || token !== generation) return;
           const start = Number(cue.start), end = Number(cue.end);
-          if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end - start > 30 || !String(cue.text || '').trim()) return;
-          const item = {id:`local-${token}-${cue.id || cue.start}`, meetingId:String(meeting.id), start, end, text:cue.text, rawText:cue.rawText || cue.text, rejected:cue.rejected, flags:cue.flags, source:'local', ...(cue.stage ? {stage:cue.stage} : {})};
+          const malformedText=malformedCueText(cue);
+          if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end - start > 30 ||
+            (!malformedText && !String(cue.text || '').trim())) return;
+          const item = {id:`local-${token}-${cue.id || cue.start}`, meetingId:String(meeting.id), start, end,
+            text:cue.text,rawText:cue.rawText || cue.text,malformedText,rejected:malformedText || cue.rejected,
+            flags:cue.flags,source:'local',...(cue.stage ? {stage:cue.stage} : {})};
           if (cue.stage==='draft') {
-            item.hybridDraft={text:item.text,rawText:item.rawText,rejected:!!item.rejected};
+            item.hybridDraft={text:item.text,rawText:item.rawText,malformedText,rejected:!!item.rejected};
             item.draftDisplayText=cue.displayText;
           }
           const changedFollowers=new Set();
@@ -565,10 +573,10 @@
           recentCue = {cue:item, receivedAt:Date.now()}; render();
         },
         onCorrection: cue => {
-          if (!capture || token !== generation || !cue?.id || cue.rejected || !String(cue.text || '').trim()) return;
+          if (!capture || token !== generation || !cue?.id || cue.rejected || malformedCueText(cue) || !String(cue.text || '').trim()) return;
           const item=generated.find(row=>row.id===`local-${token}-${cue.id}`);
           if (!item || item.start!==Number(cue.start) || item.end!==Number(cue.end)) return;
-          item.hybridRefinement={text:cue.text,rawText:cue.rawText || cue.text,rejected:false};
+          item.hybridRefinement={text:cue.text,rawText:cue.rawText || cue.text,malformedText:false,rejected:false};
           refreshCueSpeaker(item);
           updatePreviousSpeaker(item);
           const following=followingCue.get(item);
