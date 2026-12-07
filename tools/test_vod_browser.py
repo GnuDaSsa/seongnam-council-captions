@@ -234,6 +234,21 @@ with server() as base, sync_playwright() as p:
             expect(chair.locator('.vod-cue-text').last).to_have_text(confirmed+suffix)
             emit_personal(chair,outside,heard+suffix)
             expect(chair.locator('.vod-cue-text').last).to_have_text(heard+suffix)
+        oath_raw = '이승현 소통가님 나오셔서 선서해 주시기 바랍니다.'
+        oath_corrected = '이승연 소통관님 나오셔서 선서해 주시기 바랍니다.'
+        chair.evaluate("document.getElementById('vod-video').play()")
+        emit_personal(chair,105,oath_raw)
+        oath_row = chair.locator('.vod-cue').filter(has_text=oath_corrected)
+        expect(oath_row.locator('.vod-cue-text')).to_have_text(oath_corrected)
+        expect(chair.locator('#vod-caption-now > .vod-now-text')).to_have_text(oath_corrected)
+        oath_row.click()
+        assert chair.evaluate('window.reportedVodCaption.rawQuote') == oath_raw
+        protected_oath = [(106,'“'+oath_raw+'”라고 잘못 표시됐습니다.'),
+                          (107,'이승현 소통가님 나오셔서 의결 내용을 말씀해 주시기 바랍니다.'),
+                          (109,oath_raw)]
+        for start,text in protected_oath:
+            emit_personal(chair,start,text)
+            expect(chair.locator('#vod-captions').get_by_text(text,exact=True)).to_have_count(1)
         emit_personal(chair,450,'먼저 새해 인사해.')
         emit_personal(chair,451,'먼저 새해 인사해. 소통 라이브로 넘어갑니다.')
         emit_personal(chair,452,'새해 인사해, 및 소통 라이브에서 안내했습니다.')
