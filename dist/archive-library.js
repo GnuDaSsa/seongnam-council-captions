@@ -8,9 +8,6 @@
   });
   const format = value => koreanClock.format(new Date(value));
   const labels = {ended:'수집 종료', interrupted:'수집 중단', unknown:'마지막 수집본 · 종료 여부 미확인'};
-  const riskFlags = new Set(['segment_review','low_confidence','severe_uncertainty','repetition','mixed','overlap','mixed_speaker','multi_speaker']);
-  const flagLabels = {number:'숫자 확인', name:'이름 확인', proceeding:'출석·표결 확인', segment_review:'구간 원음 대조',
-    low_confidence:'인식 불확실', severe_uncertainty:'원음 대조 필요', repetition:'반복 인식 확인', mixed:'겹친 발언', overlap:'겹친 발언'};
   const recordings = new Map();
   let loading = false;
 
@@ -34,17 +31,21 @@
     if (!/^[1-9]\d{0,7}$/.test(row.id) || !row.officialPage ||
         row.officialPage !== 'https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=' + row.id + '&position=0') return null;
     // A live ID links this recording to the sitting. Per-cue media positions are not available on this surface.
-    return row.officialPage;
+    return row;
   }
 
   function archiveRow(meeting) {
     const row = element('article', null, 'archive-library-row');
-    const details = element('div'), actions = element('div', null, 'archive-library-actions');
-    details.append(element('strong', [meeting.title, meeting.label].filter(Boolean).join(' · ')),
-      element('p', labels[meeting.status] + ' · 마지막 자막 ' + format(meeting.lastCapturedAt) + ' · ' + format(meeting.expiresAt) + '까지'));
+    const details = element('div', null, 'cinema-library-details');
+    const actions = element('div', null, 'archive-library-actions');
+    details.append(element('h3', [meeting.title, meeting.label].filter(Boolean).join(' · ')),
+      element('p', labels[meeting.status]),
+      element('p', '마지막 자막 ' + format(meeting.lastCapturedAt)),
+      element('p', '다운로드 기한 ' + format(meeting.expiresAt)));
     const recording = recordings.get(meeting.id);
     const source = element('a', recording ? '공식 다시보기 ↗' : '공식 생방송 페이지 ↗');
-    source.href = recording || meeting.officialPage;
+    source.href = recording?.officialPage || meeting.officialPage;
+    source.className = 'archive-action';
     source.target = '_blank';
     source.rel = 'noopener noreferrer';
     actions.append(source);
@@ -55,6 +56,9 @@
       button.dataset.archiveKind = kind;
       actions.append(button);
     }
+    const archive = window.CouncilDatedArchive;
+    const poster = archive?.posterPath(recording?.id);
+    if (poster) row.append(archive.posterImage(poster, 'cinema-card-image'));
     row.append(details, actions);
     return row;
   }
@@ -87,33 +91,17 @@
     }
   }
 
-  function elapsedTime(value) {
-    const seconds = Math.floor(value);
-    return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-      .map(part => String(part).padStart(2, '0')).join(':');
-  }
-
   function documentLines(meeting, minutes) {
     const recording = recordings.get(meeting.id);
     const lines = [meeting.title + ' AI 생성 회의록 초안',
       '공식 회의록이 아닙니다. 공식 영상과 원문을 확인해 주세요.',
       '회의 예정 시각  ' + format(meeting.scheduledAt), '공식 생방송 페이지  ' + meeting.officialPage];
-    if (recording) lines.push('공식 다시보기  ' + recording);
+    if (recording) lines.push('공식 다시보기  ' + recording.officialPage);
     lines.push('수집 상태  ' + labels[meeting.status], '마지막 자막  ' + format(meeting.lastCapturedAt),
       '수록 자막  ' + minutes.cues.length + '건', '', '발언 기록 · 한국시간');
     for (const cue of minutes.cues) {
-      const flags = cue.flags || [];
-      const reviewed = !flags.some(flag => riskFlags.has(flag));
-      let who = '발언자 미확인';
-      if (reviewed && cue.speaker?.name) who = [cue.speaker.name, cue.speaker.role].filter(Boolean).join(' ') + ' · 자동 추정';
-      else if (reviewed && cue.speaker?.role) who = cue.speaker.role + ' · 역할 추정';
-      const observed = Number.isFinite(Date.parse(cue.observedAt)) ? format(cue.observedAt) : '수집 시각 미확인';
-      const range = Number.isFinite(cue.start) && Number.isFinite(cue.end) ?
-        ' · 수집 경과 ' + elapsedTime(cue.start) + ' ~ ' + elapsedTime(cue.end) : '';
-      lines.push('[' + observed + range + '] ' + who, cue.text || '');
-      if (flags.length) lines.push('대조 표시  ' + flags.map(flag => flagLabels[flag] || flag).join(', '));
-      if (cue.rawText && cue.rawText !== cue.text) lines.push('인식 원문  ' + cue.rawText);
-      lines.push('');
+      const reviewed = window.CouncilLiveMinutes.reviewedCue(meeting.id,cue);
+      lines.push(window.CouncilExports.liveLine(cue.observedAt, reviewed.text, reviewed.confirmedSpeaker));
     }
     if (minutes.gaps?.length) {
       lines.push('수집 중단 기록');

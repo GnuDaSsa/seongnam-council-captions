@@ -7,28 +7,28 @@
   const stamp = value => { const n = Math.max(0, Math.floor(Number(value) || 0)); return [Math.floor(n / 3600), Math.floor(n / 60) % 60, n % 60].map(x => String(x).padStart(2, '0')).join(':'); };
   const date = value => { if (value == null || value === '') return '확인 불가'; const d = new Date(value); return Number.isFinite(d.getTime()) ? d.toLocaleString('ko-KR', {timeZone:'Asia/Seoul',hour12:false}) : '확인 불가'; };
   const {bad, initial} = window.CouncilMinutesFormat;
-  function key(cue) { return `council-live-minutes:${meeting.id}:${cue.id}`; }
-  function metaKey(cue) { return key(cue) + ':meta'; }
-  function meta(cue) { try { return JSON.parse(edits.get(metaKey(cue)) || localStorage.getItem(metaKey(cue)) || '{}'); } catch (_) { return {}; } }
+  function key(cue, id=meeting.id) { return `council-live-minutes:${id}:${cue.id}`; }
+  function metaKey(cue, id) { return key(cue,id) + ':meta'; }
+  function meta(cue, id) { try { const k=metaKey(cue,id); return JSON.parse(edits.get(k) || localStorage.getItem(k) || '{}'); } catch (_) { return {}; } }
   function saveMeta(cue, value) { const k = metaKey(cue), v = JSON.stringify(value); edits.set(k,v); try { localStorage.setItem(k,v); } catch (_) { el('minutes-status').textContent = '브라우저 저장 공간을 사용할 수 없어 수정 내용이 새로고침 후 사라질 수 있습니다.'; } }
-  function read(cue) {
-    const k = key(cue);
+  function read(cue, id, fallback=initial) {
+    const k = key(cue,id);
     if (edits.has(k)) return edits.get(k);
     try {
       const value = localStorage.getItem(k);
-      if (value === null) return initial(cue);
+      if (value === null) return fallback(cue);
       const oldPlaceholder = value === '[음성 인식 오류 · 원음 재확인 필요]' ||
         value === '[인식 구간 오류 · 원본 청크 전체 재확인 필요]';
-      const hasEditEvidence = localStorage.getItem(k + ':explicit') === '1' || history(cue).length > 0;
+      const hasEditEvidence = localStorage.getItem(k + ':explicit') === '1' || history(cue,id).length > 0;
       if (oldPlaceholder && !hasEditEvidence && cue.flags?.includes('segment_review') && !bad(cue) &&
           typeof cue.rawText === 'string' && cue.rawText.trim() && cue.rawText.trim() !== value &&
-          !['[음성 인식 오류 · 원음 재확인 필요]', '[인식 구간 오류 · 원본 청크 전체 재확인 필요]', '[original text unavailable]'].includes(cue.rawText.trim())) return initial(cue);
+          !['[음성 인식 오류 · 원음 재확인 필요]', '[인식 구간 오류 · 원본 청크 전체 재확인 필요]', '[original text unavailable]'].includes(cue.rawText.trim())) return fallback(cue);
       return value;
-    } catch (_) { return initial(cue); }
+    } catch (_) { return fallback(cue); }
   }
   function write(cue, value) { edits.set(key(cue), value); try { localStorage.setItem(key(cue), value); localStorage.setItem(key(cue) + ':explicit', '1'); } catch (_) { el('minutes-status').textContent = '브라우저 저장 공간을 사용할 수 없어 수정 내용이 새로고침 후 사라질 수 있습니다.'; } }
-  function historyKey(cue) { return key(cue) + ':history'; }
-  function history(cue) { try { return JSON.parse(edits.get(historyKey(cue)) || localStorage.getItem(historyKey(cue)) || '[]'); } catch (_) { return []; } }
+  function historyKey(cue,id) { return key(cue,id) + ':history'; }
+  function history(cue,id) { try { const k=historyKey(cue,id); return JSON.parse(edits.get(k) || localStorage.getItem(k) || '[]'); } catch (_) { return []; } }
   function recordHistory(cue, value) {
     const records = history(cue);
     if ((records.at(-1)?.text ?? initial(cue)) === value) return;
@@ -254,5 +254,8 @@
   el('minutes-close').onclick = () => { ++version; el('live-minutes').hidden = true; };
   el('minutes-txt').onclick = () => save(false);
   el('minutes-hwpx').onclick = () => save(true);
-  window.CouncilLiveMinutes = {select(chosen) { ++version; meeting = chosen; archive = null; el('minutes-content').hidden = true; if (!el('live-minutes').hidden) load(); }};
+  function reviewedCue(id, cue, fallback=initial) {
+    return {text:read(cue,id,fallback),confirmedSpeaker:meta(cue,id).speaker || ''};
+  }
+  window.CouncilLiveMinutes = {reviewedCue, select(chosen) { ++version; meeting = chosen; archive = null; el('minutes-content').hidden = true; if (!el('live-minutes').hidden) load(); }};
 })();

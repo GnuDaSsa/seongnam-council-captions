@@ -11,7 +11,7 @@
     return page.protocol === 'https:' ? 'public' : null;
   }
   let session = null;
-  function stop() {
+  function stop(reason) {
     const s = session;
     if (!s) return;
     session = null;
@@ -20,18 +20,20 @@
     s.removeMediaEvents?.();
     s.worker?.terminate();
     s.refiner?.terminate();
+    s.reader?.cancel().catch(() => {});
     if (s.processor) { s.processor.onaudioprocess = null; s.processor.disconnect(); }
     s.source?.disconnect();
     s.silent?.disconnect();
     if (s.context) s.context.close().catch(() => {});
     if (!s.playerMode) s.stream?.getTracks().forEach(t => t.stop());
     if (s.video && s.video.srcObject === s.stream) { s.video.pause(); s.video.srcObject = null; }
-    s.onEnd?.();
+    s.onEnd?.(reason);
   }
-  async function start({video, onCue = () => {}, onCorrection = () => {}, onStatus = () => {}, onEnd = () => {}, playerMode = false, mediaTimeline = false}) {
+  async function start({video, onCue = () => {}, onCorrection = () => {}, onStatus = () => {}, onEnd = () => {}, playerMode = false, mediaTimeline = false, quality, hints=''}) {
     if (session) stop();
     if (!playerMode && !navigator.mediaDevices?.getDisplayMedia) throw new Error('이 브라우저에서는 화면 공유를 사용할 수 없습니다.');
-    const assetMode=hybridAssets(playerMode,mediaTimeline);
+    const personalLive=quality==='shared-grade' && playerMode && !mediaTimeline;
+    const assetMode=personalLive ? null : hybridAssets(playerMode,mediaTimeline);
     let hybrid=!!assetMode;
     const s = {video, onCue, onStatus, onEnd, playerMode, hybrid, stopped:false, busy:false, ready:false, pending:[]};
     session = s;
@@ -52,16 +54,30 @@
         await video.play();
         if (s.stopped) return;
       }
-      s.context = new (window.AudioContext || window.webkitAudioContext)();
-      s.source = s.context.createMediaStreamSource(s.stream);
-      s.processor = s.context.createScriptProcessor(4096, 1, 1);
-      s.silent = s.context.createGain(); s.silent.gain.value = 0;
-      s.source.connect(s.processor); s.processor.connect(s.silent); s.silent.connect(s.context.destination);
-      await s.context.resume();
+      if (personalLive && typeof window.MediaStreamTrackProcessor==='function') {
+        const track=s.stream.getAudioTracks()[0];
+        try { s.reader=new window.MediaStreamTrackProcessor({track}).readable.getReader(); }
+        catch (error) {
+          // Some implementations expose the processor for video tracks only.
+          if (error.name!=='TypeError' && error.name!=='NotSupportedError') throw error;
+        }
+      }
+      if (!s.reader) {
+        s.context = new (window.AudioContext || window.webkitAudioContext)();
+        s.source = s.context.createMediaStreamSource(s.stream);
+        s.processor = s.context.createScriptProcessor(4096, 1, 1);
+        s.silent = s.context.createGain(); s.silent.gain.value = 0;
+        s.source.connect(s.processor); s.processor.connect(s.silent); s.silent.connect(s.context.destination);
+        if (personalLive && s.context.state==='suspended' && !navigator.userActivation?.isActive)
+          throw Error('이 브라우저에서는 자막 시작 버튼을 한 번 눌러 주세요.');
+        await s.context.resume();
+      }
       if (s.stopped) return;
       const fastUrl = new URL('asr/hybrid-worker.js', scriptUrl);
       fastUrl.search=scriptUrl.search;
       let blocks = [], length = 0, position = 0, firstFrameWallTime = null;
+      let chunkWallStart=null, dispatchedWallStart=null, lastPacketAt=null;
+      let silenceStart=null, silenceEnd=null;
       let epoch = 0, dispatchedEpoch = 0, mediaStart = null, waiting = false, serial = 0, active = null;
       const refine={ready:false,busy:false,disabled:false,pending:[],active:null};
       if (mediaTimeline) {
@@ -89,12 +105,14 @@
         for (const [name, handler] of Object.entries(events)) video.addEventListener(name,handler);
         s.removeMediaEvents = () => { for (const [name, handler] of Object.entries(events)) video.removeEventListener(name,handler); };
       }
-      const rate = s.context.sampleRate, chunkSamples = Math.round(rate * 8);
+      let quietSamples=0, meterSamples=0, meterEnergy=0;
       function dispatch(chunk) {
         s.busy = true;
         dispatchedEpoch = epoch;
+        dispatchedWallStart=chunk.observedAt;
         active = hybrid ? {id:`${epoch}-${++serial}`,epoch,start:chunk.start,end:chunk.end,samples:chunk.samples.slice()} : null;
-        s.worker.postMessage({type:'audio', ...chunk}, [chunk.samples.buffer]);
+        const behind=personalLive && Date.now()-chunk.observedAt-(chunk.end-chunk.start)*1000>10000;
+        s.worker.postMessage({type:'audio', ...chunk,...(behind ? {catchUp:true} : {})}, [chunk.samples.buffer]);
       }
       function dispatchNext() {
         if (s.ready && !s.busy && s.pending.length) dispatch(s.pending.shift());
@@ -132,7 +150,7 @@
       }
       function workerFailed(message) {
         if (s.stopped) return;
-        if (!hybrid) { onStatus(message); stop(); return; }
+        if (!hybrid) { onStatus(message); stop(message); return; }
         clearTimeout(s.loadTimer);
         s.worker?.terminate();
         s.refiner?.terminate();
@@ -149,13 +167,26 @@
       function workerMessage({data}) {
         if (data.type === 'progress') {
           const p = data.progress;
-          if (p.status === 'progress' && Number.isFinite(p.progress)) onStatus(`음성 인식 모델 다운로드 중: ${Math.round(p.progress)}%`);
-          else if (p.status === 'initiate') onStatus('음성 인식 모델을 준비하고 있습니다.');
+          if (p.status === 'progress' && Number.isFinite(p.progress)) {
+            if (personalLive) {
+              if (!p.file?.endsWith('.onnx') || !p.loaded || p.loaded<=(s.downloaded?.get(p.file) || 0)) return;
+              (s.downloaded ??=new Map()).set(p.file,p.loaded);
+              armLoadTimer(s.worker);
+              const mb=Math.round([...s.downloaded.values()].reduce((sum,n)=>sum+n,0)/1e6);
+              if (mb!==s.progressMB) {
+                s.progressMB=mb;
+                onStatus(mb>=249 ? 'Whisper Small 인식을 준비하고 있습니다.' : `Whisper Small 모델 준비 중 · ${mb} / 249 MB`);
+              }
+            } else {
+              onStatus(`음성 인식 모델 다운로드 중: ${Math.round(p.progress)}%`);
+            }
+          }
+          else if (p.status === 'initiate' && !personalLive) onStatus('음성 인식 모델을 준비하고 있습니다.');
         } else if (data.type === 'ready') {
           clearTimeout(s.loadTimer);
           s.ready = true;
           if (hybrid) startRefiner();
-          onStatus(hybrid ? '빠른 자막을 표시하고 추가 재인식을 준비합니다.' : mediaTimeline && data.model === 'Xenova/whisper-tiny'
+          onStatus(personalLive ? 'Whisper Small로 방송 음성을 듣고 있습니다.' : hybrid ? '빠른 자막을 표시하고 추가 재인식을 준비합니다.' : mediaTimeline && data.model === 'Xenova/whisper-tiny'
             ? '경량 음성 모델로 영상 오디오를 듣고 있습니다.'
             : playerMode ? '영상 오디오를 듣고 있습니다.' : '탭 오디오를 듣고 있습니다.');
           dispatchNext();
@@ -164,7 +195,9 @@
           const item=active; active=null;
           if (dispatchedEpoch === epoch) {
             const text=typeof data.text==='string' ? data.text.trim() : '';
-            if (text) onCue({...(hybrid ? {id:item.id,stage:'draft',displayText:data.displayText?.trim()} : {}),text,rawText:text,rejected:!!data.rejected,start:data.start,end:data.end,observedAt:mediaTimeline || firstFrameWallTime === null ? null : firstFrameWallTime + Number(data.start) * 1000});
+            const observedAt=personalLive ? dispatchedWallStart : mediaTimeline || firstFrameWallTime===null
+              ? null : firstFrameWallTime+Number(data.start)*1000;
+            if (text) onCue({...(hybrid ? {id:item.id,stage:'draft',displayText:data.displayText?.trim()} : {}),text,rawText:text,rejected:!!data.rejected,start:data.start,end:data.end,observedAt});
             if (hybrid && item && !refine.disabled) {
               item.emitted=!!text;
               if (refine.pending.length>=2) refine.pending.shift();
@@ -176,6 +209,13 @@
           workerFailed('음성 인식 오류: ' + data.message);
         }
       }
+      function armLoadTimer(worker) {
+        clearTimeout(s.loadTimer);
+        s.loadTimer=setTimeout(()=>{
+          if (!s.stopped && s.worker===worker && !s.ready)
+            workerFailed('음성 인식 모델을 불러오지 못했습니다. 네트워크와 브라우저 보안 설정을 확인해 주세요.');
+        }, personalLive ? 300000 : hybrid && assetMode==='public' ? 180000 : 120000);
+      }
       function startWorker() {
         try {
           const worker=hybrid ? new Worker(fastUrl) : new Worker(workerUrl,{type:'module'});
@@ -184,25 +224,43 @@
           worker.onerror=event=>{
             if (!s.stopped && s.worker===worker) workerFailed('음성 인식 모듈 오류: '+event.message);
           };
-          s.loadTimer=setTimeout(()=>{
-            if (!s.stopped && s.worker===worker && !s.ready)
-              workerFailed('음성 인식 모델을 불러오지 못했습니다. 네트워크와 브라우저 보안 설정을 확인해 주세요.');
-          }, hybrid && assetMode==='public' ? 180000 : 120000);
-          worker.postMessage({type:'init',mediaTimeline,...(hybrid ? {assetMode} : {})});
+          armLoadTimer(worker);
+          worker.postMessage({type:'init',mediaTimeline,...(personalLive ? {quality,hints} : {}),...(hybrid ? {assetMode} : {})});
         } catch (error) {
           workerFailed('음성 인식 모듈 오류: '+error.message);
         }
       }
-      s.processor.onaudioprocess = e => {
-        const input = e.inputBuffer.getChannelData(0);
+      function receiveAudio(input,rate) {
+        if (personalLive) {
+          const now=Date.now();
+          const paused=video.paused || video.seeking || video.ended || video.readyState<2;
+          if (paused || (lastPacketAt!==null && now-lastPacketAt>1000)) {
+            blocks=[]; length=quietSamples=meterSamples=meterEnergy=0; chunkWallStart=null;
+            silenceStart=silenceEnd=null;
+          }
+          lastPacketAt=now;
+          if (paused) return;
+          if (chunkWallStart===null) chunkWallStart=now-input.length/rate*1000;
+        }
         if (mediaTimeline) {
           if (waiting || video.paused || video.seeking || video.ended || video.readyState < 2) return;
           if (mediaStart === null) mediaStart = Math.max(0, video.currentTime - input.length / rate * video.playbackRate);
         }
         // The callback receives a completed input block; anchor its first sample, then use the sample clock.
-        if (firstFrameWallTime === null) firstFrameWallTime = Date.now() - input.length / rate * 1000;
+        if (firstFrameWallTime === null) firstFrameWallTime = Date.now() - (position + input.length / rate) * 1000;
         blocks.push(new Float32Array(input)); length += input.length;
-        if (length < chunkSamples) return;
+        if (personalLive) {
+          // Match the publisher's half-second energy windows and pause-aligned 5–20 s chunks.
+          for (const sample of input) {
+            meterEnergy+=sample*sample;
+            if (++meterSamples>=rate/2) {
+              quietSamples=meterEnergy/meterSamples<(220/32768)**2 ? quietSamples+meterSamples : 0;
+              meterSamples=meterEnergy=0;
+            }
+          }
+          if (length<20*rate && (length<5*rate || quietSamples<0.75*rate)) return;
+          quietSamples=meterSamples=meterEnergy=0;
+        } else if (length < Math.round(rate*8)) return;
         const joined = new Float32Array(length); let off=0;
         for (const b of blocks) { joined.set(b,off); off += b.length; }
         blocks=[]; length=0;
@@ -213,25 +271,58 @@
           output[i]=joined[j]*(1-f)+(joined[Math.min(j+1,joined.length-1)]||0)*f;
           energy += output[i]*output[i];
         }
-        const start = mediaTimeline ? mediaStart : position;
-        const end = mediaTimeline ? video.currentTime : position + joined.length/rate;
-        mediaStart = null; position += joined.length/rate;
+        const start = mediaTimeline ? mediaStart : personalLive ? Math.max(position,(chunkWallStart-firstFrameWallTime)/1000) : position;
+        const end = mediaTimeline ? video.currentTime : start + joined.length/rate;
+        const observedAt=chunkWallStart;
+        chunkWallStart=null;
+        mediaStart = null; position = mediaTimeline ? position+joined.length/rate : end;
         if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
-        if (Math.sqrt(energy/output.length) < 0.003) return;
-        const chunk={samples:output, start, end};
+        if (Math.sqrt(energy/output.length) < (personalLive ? 0.004 : 0.003)) {
+          if (personalLive) {
+            if (silenceEnd===null || Math.abs(start-silenceEnd)>0.3) silenceStart=start;
+            silenceEnd=end;
+          }
+          return;
+        }
+        const contiguousSilence=silenceEnd!==null && Math.abs(start-silenceEnd)<=0.3;
+        const chunk={samples:output, start, end,...(personalLive ? {observedAt} : {}),
+          ...(contiguousSilence ? {silenceStart} : {})};
+        silenceStart=silenceEnd=null;
         if (s.ready && !s.busy) dispatch(chunk);
         else {
           // Retain a short FIFO for VOD: inference is often slower than playback.
           // Live tab capture keeps its low-latency latest-chunk policy.
-          const capacity = mediaTimeline ? 4 : 1;
+          const capacity = mediaTimeline ? 4 : personalLive && s.ready ? 2 : 1;
           if (s.pending.length >= capacity) {
             s.pending.shift();
-            onStatus('인식 속도가 느려 일부 구간을 건너뜁니다.');
+            if (s.ready) onStatus('인식 속도가 느려 일부 구간을 건너뜁니다.');
           }
           s.pending.push(chunk);
         }
-      };
-      onStatus('음성 인식 모델을 내려받고 있습니다. 처음에는 시간이 걸릴 수 있습니다.');
+      }
+      async function readTrack() {
+        try {
+          while (!s.stopped) {
+            const {value:frame,done}=await s.reader.read();
+            if (done) break;
+            try {
+              const mono=new Float32Array(frame.numberOfFrames);
+              const channel=new Float32Array(mono.length);
+              for (let i=0;i<frame.numberOfChannels;i++) {
+                frame.copyTo(channel,{planeIndex:i,format:'f32-planar'});
+                for (let j=0;j<mono.length;j++) mono[j]+=channel[j]/frame.numberOfChannels;
+              }
+              receiveAudio(mono,frame.sampleRate);
+            } finally { frame.close(); }
+          }
+          if (!s.stopped) workerFailed('영상의 오디오 트랙이 종료되었습니다.');
+        } catch (error) {
+          if (!s.stopped) workerFailed('영상 오디오를 읽을 수 없습니다. '+error.message);
+        }
+      }
+      if (s.reader) void readTrack();
+      else s.processor.onaudioprocess=e=>receiveAudio(e.inputBuffer.getChannelData(0),s.context.sampleRate);
+      onStatus(personalLive ? 'Whisper Small 모델을 준비합니다. 첫 다운로드는 약 249 MB입니다.' : '음성 인식 모델을 내려받고 있습니다. 처음에는 시간이 걸릴 수 있습니다.');
       startWorker();
     } catch (error) {
       if (session === s) stop();

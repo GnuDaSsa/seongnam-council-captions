@@ -25,10 +25,11 @@ prior_vote = {'vodId':'5403',
               'registeredOn':'2026-07-07','position':7229.25}
 catalog = {'meetings':[
     {'id':'5483','title':'Test council','date':'2026-10-07','officialPage':'https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5483',
+     'agenda':['성남산업진흥원'],
      'playlist':'https://cast.sncouncil.go.kr/vod/test.m3u8','minutesUrl':'https://www.sncouncil.go.kr/record/recordView.do?key=abc123',
-     'cues':[{'id':'a','start':2,'end':5,'text':'first cache',
+     'cues':[{'id':'a','start':2,'end':5,'text':'first cache. 자원수란과 소관팀장을 소개합니다.',
               'speaker':{'name':'Chair','registeredVodReference':prior_vote},'source':'minutes_aligned'},
-             {'id':'b','start':8,'end':11,'text':'second cache','source':'asr',
+             {'id':'b','start':8,'end':11,'text':'second cache. 자원수란과 소관팀장을 소개합니다.','source':'asr',
               'speaker':{'registeredVodReference':{**prior_vote,'sourceUrl':'https://malicious.invalid/'}}}]},
     {'id':'2','title':'Other council','date':'2026-10-08','officialPage':'https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=2',
      'playlist':'https://cast.sncouncil.go.kr/vod/test2.m3u8','staffRoster':[{'name':'김정아','role':'자원행정팀장','source':'https://www.seongnam.go.kr/'}],'cues':[]}]}
@@ -88,6 +89,8 @@ with server() as base, sync_playwright() as p:
         url = r.request.url
         if '/data/vod-catalog.json' in url: r.fulfill(json=catalog)
         elif '/data/vod-index.json' in url: r.fulfill(json={'meetings':[]})
+        elif urlsplit(url).path in ('/api/vod/archive', '/data/vod-archive.json'):
+            r.fulfill(json={'schemaVersion':1, 'launchDate':'2026-11-25', 'meetings':[]})
         elif '/api/live/captions?' in url or '/api/live/nameplates?' in url: r.fulfill(status=404,body='')
         elif '/vendor/hls.light.min.js' in url: r.fulfill(content_type='text/javascript', body="window.Hls=class {static isSupported(){return true} static Events={ERROR:'error'};on(){}loadSource(){}attachMedia(){}destroy(){}}")
         elif '/tab-captions.js' in url: r.fulfill(content_type='text/javascript',body="window.CouncilTabCapture={async startPlayer(o){window.captureArgs=o},stop(){window.stopped=(window.stopped||0)+1;window.captureArgs?.onEnd()}}")
@@ -133,12 +136,14 @@ with server() as base, sync_playwright() as p:
     page.select_option('#vod-meeting-select',value='5483')
     page.evaluate("v=document.querySelector('#vod-video');v._time=3;v.dispatchEvent(new Event('timeupdate'))")
     assert 'first cache' in page.locator('#vod-caption-now').inner_text()
+    assert '자원수란과 소관팀장' in page.locator('#vod-caption-now').inner_text()
     assert 'Chair' in page.locator('#vod-caption-now').inner_text()
     assert '기록 확인' in page.locator('#vod-caption-now').inner_text()
     assert '공식 회의록 대조' in page.locator('#vod-caption-now').inner_text()
     assert '발언자 미확인' in page.locator('.vod-cue').nth(1).inner_text()
     page.evaluate("v._time=9;v.dispatchEvent(new Event('timeupdate'))")
     assert 'second cache' in page.locator('#vod-caption-now').inner_text()
+    assert '자원순환과 소관팀장' in page.locator('#vod-caption-now').inner_text()
     proof = page.get_by_role('link',name='발언자 근거 영상')
     prior_position = prior_vote['sourceUrl']+'&position=7229'
     expect(proof).to_have_count(1)
@@ -164,8 +169,12 @@ with server() as base, sync_playwright() as p:
     page.evaluate('v.play()')
     page.locator('#vod-generate').click()
     assert page.evaluate('window.captureArgs.mediaTimeline') is True
-    page.evaluate("window.oldCapture=window.captureArgs;window.captureArgs.onCue({start:12,end:15,text:'new speech'});v._time=13;v.dispatchEvent(new Event('timeupdate'))")
+    page.evaluate("window.oldCapture=window.captureArgs;window.captureArgs.onCue({start:12,end:15,text:'산업진흥원회에 대한 2021년 행정사무감사를 실시하겠습니다. new speech. 자원수란과 소관팀장을 소개합니다.'});v._time=13;v.dispatchEvent(new Event('timeupdate'))")
     assert 'new speech' in page.locator('#vod-caption-now').inner_text()
+    assert '자원순환과 소관팀장' in page.locator('#vod-caption-now').inner_text()
+    assert '산업진흥원회에 대한 2021년' in page.locator('#vod-caption-now').inner_text()
+    expect(page.locator('.vod-term-review')).to_contain_text('산업진흥원회에 → 산업진흥원에')
+    expect(page.locator('.vod-term-review a')).to_have_attribute('href', 'https://www.sncouncil.go.kr/record/recordView.do?key=f85657d3a58080ba8ac4eb432fe3d5d64081dbf308a4599eccabeab59fcc2369aa63bacfa0ccc333')
     assert '지금 음성 인식 · 미검토' in page.locator('#vod-caption-now').inner_text()
     assert '과장 · 추정' in page.locator('#vod-caption-now').inner_text()
     assert '홍길동' not in page.locator('#vod-caption-now').inner_text()
@@ -694,7 +703,7 @@ with server() as base, sync_playwright() as p:
             r.fulfill(json={'meetingId':live_id,'status':'ended','updatedAt':shared['observedAt'],'cues':[shared]})
         elif req.path == '/api/vod/transcript':
             r.fulfill(json=official_transcript('2', []))
-        elif req.path in ('/data/vod-catalog.json','/data/vod-index.json','/api/live/nameplates',
+        elif req.path in ('/data/vod-catalog.json','/data/vod-index.json','/api/vod/archive','/data/vod-archive.json','/api/live/nameplates',
                           '/vendor/hls.light.min.js','/tab-captions.js'):
             route(r)
         else:
@@ -710,7 +719,7 @@ with server() as base, sync_playwright() as p:
     public.route('**/*',public_route)
     public.goto(public_origin+'/',wait_until='domcontentloaded')
     expect(public.locator('.maker-credit')).to_have_text('AI반도체과 사진우 제작')
-    public.wait_for_function("document.querySelector('.brand img').naturalWidth > 0")
+    expect(public.locator('.brand-mark svg')).to_be_visible()
     expect(public.locator('#live-report-hold')).to_be_visible()
     public.evaluate("document.getElementById('live-video').play()")
     public.locator('[data-report-cue=shared-one]').click()
@@ -719,18 +728,28 @@ with server() as base, sync_playwright() as p:
     form=public.locator('#live-report form')
     expect(form.locator('blockquote')).to_have_text('공유 자막 예제')
     expect(form.get_by_role('button',name='제보 보내기')).to_be_disabled()
-    form.get_by_label('수정 의견').fill('공유 원문 확인 요청')
-    form.get_by_role('button',name='제보 보내기').click()
-    expect(form.get_by_role('status')).to_contain_text('접수했습니다')
-    assert submissions[-1]['context']['source']=='live-shared'
-    assert submissions[-1]['context']['meetingId']==live_id
     expect(public.get_by_role('link',name='등록된 이슈 ↗')).to_have_attribute('href',
         'https://github.com/GnuDaSsa/seongnam-council-captions/issues')
-    public.locator('#live-report-cancel').click()
-    expect(form).to_be_hidden()
+    form.get_by_role('button',name='제보 닫기').click()
+    expect(public.locator('#live-report')).to_be_hidden()
+    expect(public.locator('#live-report-hold')).to_have_attribute('aria-pressed','false')
+    assert public.evaluate("!document.getElementById('live-video').paused") and not submissions
     public.locator('#live-report-hold').click()
+    public.locator('[data-report-cue=shared-one]').click()
+    form.get_by_label('수정 의견').press('Escape')
+    expect(public.locator('#live-report')).to_be_hidden()
+    expect(public.locator('#live-report-hold')).to_have_attribute('aria-pressed','true')
+    public.locator('#live-report-hold').click()
+    public.locator('[data-report-cue=shared-one]').click()
+    form.get_by_label('수정 의견').fill('공유 원문 확인 요청')
+    form.get_by_role('button',name='제보 보내기').click()
+    expect(public.locator('#live-report')).to_be_hidden()
+    expect(public.locator('#toast')).to_contain_text('접수했습니다')
+    assert submissions[-1]['context']['source']=='live-shared'
+    assert submissions[-1]['context']['meetingId']==live_id
     assert public.evaluate("!document.getElementById('live-video').paused")
 
+    public.locator('summary',has_text='개인 음성 인식').click()
     public.locator('#player-captions').click()
     public.evaluate("window.captureArgs.onCue({start:10,end:15,text:'이 방송의 개인 자막',observedAt:Date.now()})")
     public.locator('[data-report-cue="1"]').click()
@@ -738,7 +757,7 @@ with server() as base, sync_playwright() as p:
     public.evaluate("window.captureArgs.onCue({start:15,end:20,text:'다음 자막',observedAt:Date.now()+5000})")
     expect(form.get_by_label('수정 의견')).to_have_value('개인 인식 수정')
     form.get_by_role('button',name='제보 보내기').click()
-    expect(form.get_by_role('status')).to_contain_text('접수했습니다')
+    expect(public.locator('#live-report')).to_be_hidden()
     assert submissions[-1]['context']['source']=='live-personal'
     public.locator('#capture-stop').click()
     public.locator('#tab-vod').click()
@@ -750,7 +769,7 @@ with server() as base, sync_playwright() as p:
     vod_form=public.locator('#vod-report form')
     vod_form.get_by_label('수정 의견').fill('기존 자막 수정')
     vod_form.get_by_role('button',name='제보 보내기').click()
-    expect(vod_form.get_by_role('status')).to_contain_text('접수했습니다')
+    expect(public.locator('#vod-report')).to_be_hidden()
     assert submissions[-1]['context']['source']=='vod-existing'
     public.locator('#vod-meeting-select').select_option('2')
     public.evaluate("const video=document.getElementById('vod-video'); video.currentTime=126.25; video.dispatchEvent(new Event('timeupdate'))")
@@ -772,10 +791,9 @@ with server() as base, sync_playwright() as p:
     expect(vod_form.locator('blockquote')).to_have_text('다시보기에서 발생한 자막 예제')
     vod_form.get_by_label('수정 의견').fill('다시보기 오류')
     vod_form.get_by_role('button',name='제보 보내기').click()
-    expect(vod_form.get_by_role('status')).to_contain_text('접수했습니다')
+    expect(public.locator('#vod-report')).to_be_hidden()
     assert submissions[-1]['context']['source']=='vod-personal' and submissions[-1]['context']['start']==126.25
-    public.locator('#vod-report-cancel').click()
-    expect(vod_form).to_be_hidden()
+    assert len(submissions)==4
     back = public.get_by_role('link',name='기본 인식으로 돌아가기')
     settings = parse_qs(urlsplit(back.get_attribute('href')).query)
     assert 'asr' not in settings and settings['vod']==['2'] and settings['t']==['126.25']

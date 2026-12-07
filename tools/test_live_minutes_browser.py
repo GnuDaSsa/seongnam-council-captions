@@ -1,5 +1,6 @@
 import zipfile
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,11 +23,17 @@ def serve_dist():
 from playwright.sync_api import sync_playwright
 with serve_dist() as base_url, sync_playwright() as p:
  b=p.chromium.launch(channel='chrome',headless=True); page=b.new_page(accept_downloads=True)
+ page.clock.set_fixed_time(datetime(2026,11,25,4,0,tzinfo=timezone.utc))
+ schedule={'date':'2026-11-25','defaultMeetingId':'2853','meetings':[
+  {'id':mid,'title':name,'members':members,'agenda':[],'scheduledAt':'2026-11-25T13:30:00+09:00',
+   'endsAt':'2026-11-25T23:59:59+09:00','provider':'hls','officialPage':'https://cast.sncouncil.go.kr/live/flashPlayer.jsp?live_no='+mid}
+  for mid,name,members in [('2853','경제환경위원회',['김옥수','정연화']),('2852','행정교육위원회',['김선임'])]]}
  cue={'id':'1','start':0,'end':8,'observedAt':'2026-11-25T04:00:00Z','text':'original statement','rawText':'original statement','flags':['low_confidence','number','name']}
  candidate_cue={**cue,'speaker':{'name':'Candidate','role':'Chair','evidence':['1']}}
  def route(r):
   u=r.request.url
-  if '/api/live/minutes?' in u:
+  if '/api/live/schedule' in u: r.fulfill(json=schedule)
+  elif '/api/live/minutes?' in u:
    meeting_id=u.split('meetingId=')[1].split('&')[0]
    r.fulfill(json={'meetingId':meeting_id,'speakerAttributionApplied':meeting_id=='2853','cues':[candidate_cue,{'id':'2','start':8,'end':16,'text':'bad segment secret','rawText':'bad segment secret','flags':['segment_review']},{'id':'3','start':17,'end':20,'text':'placeholder','rawText':'user retained source','flags':['segment_review']}],'status':'live','updatedAt':'2026-11-25T04:00:00Z','gaps':[{'start':'2026-11-25T04:00:08Z','end':None,'reason':'interrupted'}]})
   elif '/api/live/nameplates?' in u:
@@ -92,7 +99,7 @@ with serve_dist() as base_url, sync_playwright() as p:
  assert 'bad segment secret' in page.locator('#minutes-preview').inner_text()
  page.locator('.minutes-cue').first.locator('textarea').fill('edited statement\nsecond paragraph')
  preview=page.locator('#minutes-preview').inner_text()
- assert 'original statement' not in preview and 'edited statement\nsecond paragraph' in preview and 'Test Person' in preview
+ assert 'original statement' not in preview and '[13:00:00] Test Person: edited statement second paragraph' in preview.splitlines()
  with page.expect_download() as d: page.locator('#minutes-txt').click()
  assert open(d.value.path(),encoding='utf-8').read()==preview
  with page.expect_download() as d: page.locator('#minutes-hwpx').click()
@@ -112,6 +119,7 @@ with serve_dist() as base_url, sync_playwright() as p:
  assert page.locator('.minutes-cue:visible').count() == 3
  page.locator('#minutes-speaker-filter').check()
  page.select_option('#live-meeting-select',value='2852')
+ page.locator('#minutes-open').click()
  page.wait_for_function("!document.querySelector('#minutes-content').hidden && document.querySelector('#minutes-speaker-filter-label').textContent.includes('(0')")
  assert not page.locator('#minutes-speaker-filter').is_checked()
  assert page.locator('#minutes-speaker-empty').is_visible()
@@ -123,6 +131,7 @@ with serve_dist() as base_url, sync_playwright() as p:
  assert page.locator('.minutes-cue:visible').count() == 0
  assert page.locator('#minutes-speaker-empty').is_visible()
  page.select_option('#live-meeting-select',value='2853')
+ page.locator('#minutes-open').click()
  page.wait_for_function("!document.querySelector('#minutes-content').hidden && document.querySelector('#minutes-speaker-filter-label').textContent.includes('(1')")
  assert not page.locator('#minutes-speaker-filter').is_checked()
  assert page.locator('.minutes-cue').first.locator('input[aria-label]').input_value() == 'Test Person'
@@ -146,11 +155,12 @@ with serve_dist() as base_url, sync_playwright() as p:
  assert 'quota edit' in page.locator('#minutes-preview').inner_text()
  assert page.locator('.minutes-cue').first.locator('small').first.inner_text() != ''
  page.evaluate("window.CouncilTabCapture.start = async o => o.onCue({text:'유인물로 가름하겠습니다.',start:0,end:8,observedAt:1795579200000}); window.CouncilTabCapture.stop = () => {}")
- page.locator('.caption-footer details > summary').click(); page.locator('#capture-start').click(); page.wait_for_timeout(100)
+ page.get_by_text('개인 음성 인식',exact=True).click(); page.locator('#capture-start').click(); page.wait_for_timeout(100)
  with page.expect_download() as d: page.locator('#local-save').click()
  hw=zipfile.ZipFile(d.value.path()).read('Preview/PrvText.txt').decode()
  with page.expect_download() as d: page.locator('#local-save-txt').click()
  txt=open(d.value.path(),encoding='utf-8').read()
- assert hw==txt and '유인물로 갈음하겠습니다.' in txt and '유인물로 가름하겠습니다.' in txt and '문맥 교정됨' in txt and '2026' in txt
+ assert hw==txt and '[13:00:00] 유인물로 갈음하겠습니다.' in txt.splitlines()
+ assert '유인물로 가름하겠습니다.' not in txt and '문맥 교정됨' not in txt
  print('PASS: low confidence visible, edits retain original, personal HWPX/TXT timestamp parity')
  b.close()

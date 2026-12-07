@@ -1,16 +1,11 @@
 (function (root, factory) {
   if (typeof module !== 'undefined' && module.exports) { require('./asr/quality.js'); root.CouncilKoreanCorrections = require('./korean-corrections.js'); }
-  const api = factory(root.CouncilQuality, root.CouncilKoreanCorrections);
+  const exports = typeof module !== 'undefined' && module.exports ? require('./exports.js') : root.CouncilExports;
+  const api = factory(root.CouncilQuality, root.CouncilKoreanCorrections, exports);
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CouncilMinutesFormat = api;
-})(typeof window !== 'undefined' ? window : globalThis, function (quality, corrections) {
+})(typeof window !== 'undefined' ? window : globalThis, function (quality, corrections, exports) {
   'use strict';
-
-  function stamp(value) {
-    const seconds = Math.max(0, Math.floor(Number(value) || 0));
-    return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-      .map(part => String(part).padStart(2, '0')).join(':');
-  }
 
   function date(value) {
     if (value == null || value === '') return '확인 불가';
@@ -62,7 +57,7 @@
     if (/[.!?。？！…]$/.test(previous.text) || /(습니다|습니까|입니다|합니다|이다|있다|없다|해요|돼요|인가요|죠|네요|예요|됩니다)$/.test(previous.text)) return false;
     const delta = Number(second.start) - Number(first.end);
     if (!Number.isFinite(delta) || delta < 0 || delta > 2) return false;
-    const begin = Date.parse(first.observedAt), end = Date.parse(second.observedAt);
+    const begin = exports.liveInstant(first.observedAt), end = exports.liveInstant(second.observedAt);
     if (!Number.isFinite(begin) || !Number.isFinite(end) || end < begin) return false;
     return !gaps.some(gap => {
       const start = Date.parse(gap.start), finish = gap.end ? Date.parse(gap.end) : Infinity;
@@ -84,14 +79,13 @@
       const current = {
         cue, speaker: String(info.speaker || '').trim(), kind: info.kind || '일반 발언',
         confirmed: !!info.confirmed, bad: isBad(cue), text: tidy(read(cue)),
-        time: cue.observedAt ? Date.parse(cue.observedAt) : NaN
+        time: exports.liveInstant(cue.observedAt)
       };
       if (previous && canJoin(previous, current, gaps)) {
         previous.row.text += ' ' + current.text;
         current.row = previous.row;
       } else {
-        current.row = {time: current.time, order: rows.length, text: current.text,
-          prefix: `[${stamp(cue.start)}] ○${current.speaker || '발언자 미확인'}${cue.flags?.includes('segment_review') ? ' (시간 불확실)' : ''}  `};
+        current.row = {time: current.time, observedAt:cue.observedAt, speaker:current.speaker, order:rows.length, text:current.text};
         rows.push(current.row);
       }
       previous = current;
@@ -99,7 +93,7 @@
     for (const gap of gaps) {
       const time = Date.parse(gap.start);
       if (!Number.isFinite(time)) continue;
-      rows.push({time, order:rows.length, prefix:'',
+      rows.push({time, order:rows.length, gap:true,
         text:`(${date(gap.start)} ~ ${gap.end ? date(gap.end) : '수집 재개 대기'} 수집 중단 · 시간 추정)`});
     }
     rows.sort((a, b) => (Number.isFinite(a.time) ? a.time : Infinity) -
@@ -111,9 +105,9 @@
     const confirmed = cues.filter(cue => meta(cue).confirmed && ['자료 제출 요청','의결'].includes(meta(cue).kind));
     if (confirmed.length) {
       out.push('', '담당자가 확인한 자료 제출 요청·의결', ...confirmed.map(cue =>
-        `[${meta(cue).kind}] ${tidy(read(cue))} (근거 ${stamp(cue.start)})`));
+        `[${meta(cue).kind}] ${tidy(read(cue))} (근거 ${exports.liveTime(cue.observedAt)})`));
     }
-    out.push('', '발언 기록', ...rows.map(row => row.prefix + row.text));
+    out.push('', '발언 기록', ...rows.map(row => row.gap ? row.text : exports.liveLine(row.observedAt, row.text, row.speaker)));
     return out;
   }
   return Object.freeze({bad, initial, tidy, isDuplicate, manuallyChanged, canJoin, lines});

@@ -1,29 +1,176 @@
 ﻿/* Audio stays in this browser. The model and runtime are downloaded from their public hosts. */
 import './quality.js';
 const TRANSFORMERS = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
-let transcriber;
+const SMALL_REVISION = '2d67713f236afa48a18992566e7647f6ca848e13';
+const councilTerms = '성남시의회 회의 발언입니다. 의장, 의원, 위원장, 성남시, 예산, 조례, 집행부.';
+let transcriber, sharedGrade, meetingTokens, decoderPrefix, previousText='', previousEnd=null;
+
+// Trim only quiet edges and keep 300 ms of context, including quiet syllables.
+function speechSamples(samples) {
+  const frame = 320, pad = 4800;
+  let first=-1, last=0, active=0;
+  for (let start=0; start<samples.length; start+=frame) {
+    const end=Math.min(start+frame,samples.length);
+    let energy=0;
+    for (let i=start; i<end; i++) energy+=samples[i]*samples[i];
+    if (energy/(end-start) < 0.003**2) continue;
+    if (first<0) first=start;
+    last=end;
+    active+=end-start;
+  }
+  if (active<960) return null;
+  return samples.subarray(Math.max(0,first-pad), Math.min(samples.length,last+pad));
+}
+
+function contextTokens(value) {
+  // A meeting label or a prior recognition must never inject Whisper control tokens.
+  return transcriber.tokenizer.encode(' '+value.replace(/<\|[^<>]*\|>/gu,' '), null, {add_special_tokens:false});
+}
+function suspectText(text) {
+  const compact=text.replace(/[\s\p{P}\p{S}]/gu,'');
+  return compact.length>=12 && /(.{2,20}?)\1{3,}/u.test(compact);
+}
+
+const letters=text=>text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+function recoveryBreak(audio,text) {
+  const length=letters(text).length, rate=16000, frame=320;
+  if (audio.length<rate*9 || length<3 || length>42) return 0;
+  const pauses=[];
+  let voiced=0, lastEnd=0;
+  for (let start=0; start<audio.length; start+=frame) {
+    const end=Math.min(start+frame,audio.length);
+    let energy=0;
+    for (let i=start;i<end;i++) energy+=audio[i]*audio[i];
+    if (energy/(end-start)<0.005**2) continue;
+    const gap=start-lastEnd;
+    if (voiced && gap>=rate*0.22 && gap<=rate*1.25) {
+      pauses.push({split:Math.round((lastEnd+start)/2),before:voiced,width:gap});
+    }
+    voiced+=end-start;
+    lastEnd=end;
+  }
+  if (voiced<5.5*rate || voiced<audio.length*0.38 || length>3.9*voiced/rate) return 0;
+  let best=0, score=0;
+  for (const pause of pauses) {
+    const smallerSide=Math.min(pause.before,voiced-pause.before);
+    if (smallerSide<Math.max(1.8*rate,voiced*0.22)) continue;
+    const balance=smallerSide+Math.min(pause.width,0.7*rate)*0.35;
+    if (balance>score) { score=balance; best=pause.split; }
+  }
+  return best;
+}
+function preservesPhrase(source,candidate) {
+  if (candidate.includes(source)) return true;
+  if (source.length<9) return false;
+  // Count ordered adjacent pairs so isolated syllables in unrelated speech do not count as agreement.
+  let matched=0, from=0;
+  for (let i=1;i<source.length;i++) {
+    const found=candidate.indexOf(source.slice(i-1,i+1),from);
+    if (found>=0) { matched++; from=found+1; }
+  }
+  return matched>=0.70*(source.length-1);
+}
+function recoveredText(original,left,right) {
+  const base=letters(original), a=letters(left), b=letters(right), expanded=a+b;
+  if (![a,b].every(part=>part.length>=4 && /[가-힣]/u.test(part)) || suspectText(left+' '+right) ||
+      expanded.length<base.length+Math.max(6,Math.ceil(base.length*0.30)) ||
+      preservesPhrase(a,b) || preservesPhrase(b,a) || !preservesPhrase(base,expanded) ||
+      !(base.match(/\d+/g) || []).every(number=>expanded.includes(number))) return original;
+  return left+' '+right;
+}
+
+async function recognizeSmall(data) {
+  const audio=speechSamples(data.samples);
+  const silenceLinked=Number.isFinite(data.silenceStart) && data.silenceStart<=data.start &&
+    data.start-data.silenceStart<=12 && Math.abs(data.silenceStart-previousEnd)<0.3;
+  const prior=previousEnd!==null && (Math.abs(data.start-previousEnd)<0.3 || silenceLinked) ? previousText : '';
+  previousText=''; previousEnd=data.end;
+  if (!audio) return {text:'',rejected:false};
+  const {tokenizer,model,processor}=transcriber;
+  const previousTokens=prior ? contextTokens(prior).slice(-40) : [];
+  const prompt=[decoderPrefix.previous,...meetingTokens,...previousTokens,...decoderPrefix.transcribe];
+  const {input_features}=await processor(audio);
+  async function decode(beams,features=input_features,length=audio.length) {
+    const [sequence]=await model.generate(features, {
+      decoder_input_ids:prompt, forced_decoder_ids:null, num_beams:beams, do_sample:false,
+      max_new_tokens:Math.max(32,Math.min(160,Math.ceil(length/16000*8)))
+    });
+    // v2 generate() includes the decoder input. Never display meeting hints as speech.
+    return self.CouncilQuality.spokenText(tokenizer.decode(sequence.slice(prompt.length),{skip_special_tokens:true})).trim();
+  }
+  // Greedy decoding avoids the v2 beam search's early sentence endings on conversational clips.
+  // A long uninterrupted turn benefits from two candidates on its first pass.
+  const firstBeams=!data.catchUp && data.samples.length>=16*16000 ? 2 : 1;
+  let text=await decode(firstBeams);
+  if (suspectText(text)) {
+    const alternative=await decode(firstBeams+1);
+    if (alternative && !suspectText(alternative)) text=alternative;
+  } else if (!data.catchUp && data.samples.length>=10*16000) {
+    // On time, a very short hypothesis between sustained voices can omit a whole phrase.
+    const hasTime=()=>!Number.isFinite(data.observedAt) || Date.now()-data.observedAt<(data.end-data.start)*2000+6000;
+    const split=hasTime() && recoveryBreak(audio,text);
+    if (split) {
+      try {
+        const leftAudio=audio.subarray(0,split), rightAudio=audio.subarray(split);
+        const left=await decode(1,(await processor(leftAudio)).input_features,leftAudio.length);
+        if (left && !suspectText(left) && hasTime()) {
+          const right=await decode(1,(await processor(rightAudio)).input_features,rightAudio.length);
+          text=recoveredText(text,left,right);
+        }
+      } catch { /* An optional split must not discard the completed first pass. */ }
+    }
+  }
+  const rejected=suspectText(text);
+  if (text && !rejected) previousText=text.slice(-300);
+  return {text,rejected};
+}
+
 self.onmessage = async ({data}) => {
   if (data.type === 'init') {
     try {
+      sharedGrade=data.quality==='shared-grade';
       const { pipeline, env } = await import(TRANSFORMERS);
       env.allowLocalModels = false;
-      env.backends.onnx.wasm.numThreads = 1;
+      if (sharedGrade && self.location?.protocol==='http:' && ['127.0.0.1','localhost'].includes(self.location.hostname)) {
+        // A loopback preview can share verified weights across browser profiles on this PC.
+        env.allowLocalModels=true;
+        env.localModelPath=self.location.origin+'/preview-models/'+SMALL_REVISION+'/';
+      }
+      env.backends.onnx.wasm.numThreads = sharedGrade && self.crossOriginIsolated
+        ? Math.min(3,Math.max(1,(self.navigator.hardwareConcurrency || 1)-1)) : 1;
       const options = {
         quantized: true,
+        ...(sharedGrade ? {revision:SMALL_REVISION} : {}),
         progress_callback: p => self.postMessage({type:'progress', progress:p})
       };
-      let model = data.mediaTimeline ? 'Xenova/whisper-base' : 'Xenova/whisper-tiny';
+      let model = sharedGrade ? 'Xenova/whisper-small' : data.mediaTimeline ? 'Xenova/whisper-base' : 'Xenova/whisper-tiny';
       try {
         transcriber = await pipeline('automatic-speech-recognition', model, options);
       } catch (error) {
-        if (!data.mediaTimeline) throw error;
+        if (sharedGrade || !data.mediaTimeline) throw error;
         model = 'Xenova/whisper-tiny';
         transcriber = await pipeline('automatic-speech-recognition', model, options);
+      }
+      if (sharedGrade) {
+        const {tokenizer}=transcriber;
+        const hints=typeof data.hints==='string' ? data.hints.slice(0,500) : '';
+        meetingTokens=contextTokens(councilTerms+' '+hints).slice(0,72);
+        decoderPrefix={
+          previous:tokenizer.encode('<|startofprev|>',null,{add_special_tokens:false})[0],
+          transcribe:[transcriber.model.config.decoder_start_token_id,
+            ...tokenizer.get_decoder_prompt_ids({language:'korean',task:'transcribe',no_timestamps:true}).map(pair=>pair[1])]
+        };
+        previousText=''; previousEnd=null;
       }
       self.postMessage({type:'ready', model});
     } catch (error) { self.postMessage({type:'error', message:String(error?.message || error)}); }
   } else if (data.type === 'audio' && transcriber) {
     try {
+      if (sharedGrade) {
+        const result=await recognizeSmall(data);
+        self.postMessage({type:'result',...result,start:data.start,end:data.end});
+        return;
+      }
       const result = await transcriber(data.samples, {language:'korean', task:'transcribe', max_new_tokens:128});
       const text = self.CouncilQuality.spokenText(result.text);
       self.postMessage({type:'result', text, rejected:self.CouncilQuality.repeated(text), start:data.start, end:data.end});

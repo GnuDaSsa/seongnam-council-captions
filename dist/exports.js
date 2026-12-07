@@ -12,6 +12,23 @@
     const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60;
     return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0") + (vtt ? "." + String(ms % 1000).padStart(3, "0") : "");
   }
+  const koreanTime = new Intl.DateTimeFormat('en-GB', {
+    timeZone:'Asia/Seoul', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'
+  });
+  function liveInstant(observedAt) {
+    if (typeof observedAt === 'number') return new Date(observedAt).getTime();
+    if (typeof observedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(observedAt)) return NaN;
+    return Date.parse(observedAt);
+  }
+  function liveTime(observedAt) {
+    const millis=liveInstant(observedAt);
+    return Number.isFinite(millis) ? koreanTime.format(millis) : '시각 미확인';
+  }
+  function liveLine(observedAt, text, confirmedSpeaker) {
+    const singleLine = value => clean(value).replace(/\s+/gu, ' ').trim();
+    const who = singleLine(confirmedSpeaker);
+    return '[' + liveTime(observedAt) + '] ' + (who ? who + ': ' : '') + singleLine(text);
+  }
   function lines(meeting) {
     const m = meeting || {};
     if (Array.isArray(m.minutesLines)) return m.minutesLines.map(clean);
@@ -42,6 +59,10 @@
     }
     result.push("", "발언 기록");
     for (const s of segments) {
+      if (m.timeBasis === 'observedAt') {
+        result.push(liveLine(s.observedAt, s.text, s.confirmedSpeaker));
+        continue;
+      }
       result.push("[" + timestamp(s.start) + " ~ " + timestamp(s.end) + "] " + clean(s.speaker || "발언자 미확인") + (s.status ? " (" + clean(s.status) + ")" : ""));
       result.push(clean(s.text));
       if (s.sourceUrl) result.push("원본  " + clean(s.sourceUrl));
@@ -83,5 +104,7 @@
     files.push(["Contents/section0.xml", enc.encode(section)], ["Preview/PrvText.txt", enc.encode(minutesText(meeting))]);
     return zip(files);
   }
-  global.CouncilExports = { minutesHwpx, minutesText, vtt };
-})(window);
+  const api = { minutesHwpx, minutesText, vtt, liveInstant, liveTime, liveLine };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  if (typeof window !== 'undefined') global.CouncilExports = api;
+})(typeof window === 'undefined' ? globalThis : window);

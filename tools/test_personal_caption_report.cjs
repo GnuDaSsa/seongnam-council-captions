@@ -62,6 +62,29 @@ test('legacy issue links preserve inert caption excerpts and hosted HTTPS select
   assert.equal(reports.issueUrl({...context,sourceUrl:'https://third-party.invalid'}),'');
 });
 
+test('HTTP loopback previews use the site form only with the local reports marker in the head',()=>{
+  const marked={head:{querySelector:selector=>selector==='meta[name="council-live-preview"][content="local-reports"]' ? {} : null}};
+  const unmarked={head:{querySelector:()=>null}};
+  for(const origin of ['http://localhost:4300','http://127.0.0.2:4300','http://[::1]:4300']){
+    assert.equal(reports.modeFor(origin,marked),'hosted');
+    assert.equal(reports.modeFor(origin,unmarked),'');
+  }
+  for(const origin of ['http://127.fake.invalid','http://10.0.0.1','http://127.0.0.1:4300/path','file://']){
+    assert.equal(reports.modeFor(origin,marked),'');
+  }
+  assert.equal(reports.modeFor('http://127.0.0.1:4186',unmarked),'local');
+  assert.equal(reports.modeFor('http://127.0.0.1:4186',marked),'hosted');
+  assert.equal(reports.modeFor('https://council.example',unmarked),'hosted');
+});
+
+test('local preview receipts show local test storage instead of the daily publication message',async()=>{
+  const entry=reports.hostedDraft(context,'vod-existing');
+  entry.note='로컬 저장 테스트';
+  await reports.submit(entry,async()=>Response.json({receipt:true,id:entry.id,deliveryDay:'2026-11-27',localPreview:true}));
+  assert.equal(entry.deliveryDay,'2026-11-27');
+  assert.equal(entry.message,'로컬 테스트 제보를 저장했습니다.');
+});
+
 test('bounded public issue links retain source and headings for long multilingual cues',()=>{
   const full=reports.issueUrl({...context,quote:'오'.repeat(1600),rawQuote:'원'.repeat(1600)});
   assert.ok(full && full.length<=7500);
@@ -122,10 +145,14 @@ test('concurrent submit is suppressed; a changed payload after a failed send get
 
 test('editing the site form preserves a selected cue and restores its receipt after switching cues',async t=>{
   const field=()=>({value:'',events:{},addEventListener(type,handler){this.events[type]=handler;}});
-  const kind=field(),note=field(),status={},button={},excerpt={};
+  const kind=field(),note=field(),status={},button={},excerpt={},close={},disclosure={textContent:'공개 접수 안내'};
+  const actions={append(node){node.parentElement=this;}};
+  const panel={querySelector:()=>close,append:actions.append};
   const form={...field(),elements:{namedItem:key=>key==='kind'?kind:note},
-    querySelector:selector=>selector==='[role=status]'?status:selector==='[type=submit]'?button:excerpt};
-  const show=reports.bindForm({append(){}},{content:{firstElementChild:{cloneNode:()=>form}}});
+    ownerDocument:{location:new URL('http://127.0.0.1:4321'),head:{querySelector:()=>({})}},
+    querySelector:selector=>selector==='[data-report-disclosure]'?disclosure:selector==='.report-form-actions'?actions:selector==='[role=status]'?status:selector==='[type=submit]'?button:excerpt};
+  const show=reports.bindForm(panel,{content:{firstElementChild:{cloneNode:()=>form}}},()=>assert.fail('stale receipt closed another report'));
+  assert.equal(disclosure.textContent,'테스트 제보는 이 PC에만 저장됩니다.');
   const first=reports.hostedDraft(context,'vod-existing');
   const second=reports.hostedDraft({...context,cueId:'other',quote:'다른 자막'},'vod-existing');
   show(first); assert.equal(button.disabled,true);

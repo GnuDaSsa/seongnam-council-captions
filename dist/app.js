@@ -22,6 +22,7 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => $('toast').classList.remove('show'), 3200);
   }
+  document.addEventListener('council:report-received', event => toast(event.detail));
   try {
     state.edits = JSON.parse(localStorage.getItem(storageKey) || '{}') || {};
   } catch {

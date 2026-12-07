@@ -20,7 +20,7 @@ test('running preview rotates validated live schedules and keeps earlier capture
   const old=fixture('900001','2026-11-25'), next=fixture('900002','2026-11-26');
   const manifestPath=join(root,'dist/data/live-meetings.json');
   const captures=join(root,'captures');
-  const files=['tools/serve_local.mjs','worker/captions.mjs','worker/vod.mjs','dist/live-speaker.js',
+  const files=['tools/serve_local.mjs','worker/captions.mjs','worker/vod.mjs','worker/vod-archive-mirror.mjs','dist/live-speaker.js',
     'dist/speaker-review.js','dist/nameplate-review.js','dist/speaker-policy.js'];
   let child, exited;
   t.after(async()=>{

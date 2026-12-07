@@ -84,11 +84,18 @@
   function officialLiveUrl(id) {
     return typeof id==='string' && idPattern.test(id) ? 'https://cast.sncouncil.go.kr/live/flashPlayer.jsp?live_no='+id : '';
   }
-  function modeFor(originValue) {
-    if (localPlayback.has(originValue)) return 'local';
+  function isLocalPreview(page, doc) {
+    if (page?.protocol!=='http:') return false;
+    const loopback=page.hostname==='localhost' || page.hostname==='[::1]' || /^127(?:\.\d{1,3}){3}$/.test(page.hostname);
+    return loopback && !!doc?.head?.querySelector('meta[name="council-live-preview"][content="local-reports"]');
+  }
+  function modeFor(originValue, doc=globalThis.document) {
     try {
       const page=new URL(originValue);
-      return page.protocol==='https:' && page.origin===originValue ? 'hosted' : '';
+      if (page.origin!==originValue) return '';
+      if (page.protocol==='https:') return 'hosted';
+      if (isLocalPreview(page,doc)) return 'hosted';
+      return localPlayback.has(originValue) ? 'local' : '';
     } catch (_) { return ''; }
   }
   function mediaStamp(seconds) {
@@ -151,7 +158,8 @@
         throw Error('저장을 확인하지 못했습니다. 다시 제출해 주세요.');
       }
       draft.deliveryDay=data.deliveryDay;
-      draft.message='접수했습니다. '+data.deliveryDay+' 오후 9시 취합분에 포함됩니다.';
+      draft.message=data.localPreview===true ? '로컬 테스트 제보를 저장했습니다.' :
+        '접수했습니다. '+data.deliveryDay+' 오후 9시 취합분에 포함됩니다.';
     } catch (error) {
       draft.message=error.message==='접수가 몰려 잠시 후 다시 제출해 주세요.' ? error.message :
         '저장을 확인하지 못했습니다. 다시 제출해 주세요.';
@@ -159,9 +167,14 @@
       draft.sending=false;
     }
   }
-  function bindForm(panel,template) {
+  function bindForm(panel,template,onSubmitted) {
     const form=template.content.firstElementChild.cloneNode(true);
     panel.append(form);
+    if (isLocalPreview(form.ownerDocument?.location,form.ownerDocument)) {
+      form.querySelector('[data-report-disclosure]').textContent='테스트 제보는 이 PC에만 저장됩니다.';
+    }
+    const close=panel.querySelector('[data-close-report]');
+    const actions=form.querySelector('.report-form-actions');
     const kind=form.elements.namedItem('kind'),note=form.elements.namedItem('note');
     const button=form.querySelector('[type=submit]'),status=form.querySelector('[role=status]');
     const excerpt=form.querySelector('blockquote');
@@ -169,6 +182,9 @@
     function draw(draft) {
       active=draft;
       form.hidden=!draft;
+      // Keep the same close button reachable even if a selected cue cannot be reported.
+      if (draft && close.parentElement!==actions) actions.append(close);
+      if (!draft && close.parentElement!==panel) panel.append(close);
       if (!draft) return;
       if (kind.value!==draft.kind) kind.value=draft.kind;
       if (note.value!==draft.note) note.value=draft.note;
@@ -187,11 +203,15 @@
     form.addEventListener('submit',async event=>{
       event.preventDefault();
       const draft=active;
-      if (!draft) return;
+      if (!draft || draft.sending || draft.deliveryDay) return;
       const pending=submit(draft);
       draw(draft);
       await pending;
-      if (active===draft) draw(draft);
+      if (active!==draft) return;
+      if (draft.deliveryDay && onSubmitted) {
+        form.dispatchEvent(new CustomEvent('council:report-received',{bubbles:true,detail:draft.message}));
+        onSubmitted();
+      } else draw(draft);
     });
     draw(null);
     return draw;

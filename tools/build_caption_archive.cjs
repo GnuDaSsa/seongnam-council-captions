@@ -9,18 +9,11 @@ const catalogName = 'catalog.json';
 const castOrigin = 'https://cast.sncouncil.go.kr';
 const meetingId = /^[1-9]\d{0,11}$/;
 const isoTimestamp = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/;
-const reviewFlags = new Set(['segment_review','low_confidence','severe_uncertainty','repetition']);
-const mixedFlags = new Set(['mixed','overlap','mixed_speaker','multi_speaker']);
 const cacheStart = '/* ARCHIVE CACHE START */';
 const cacheEnd = '/* ARCHIVE CACHE END */';
 const types = ['txt','hwpx'];
 const catalogLimit = 4 * 1024 * 1024;
 const fileLimit = 128 * 1024 * 1024;
-const flagLabels = {
-  number:'숫자 확인',name:'이름 확인',low_confidence:'인식 불확실',
-  segment_review:'구간 원음 대조',proceeding:'출석·표결 확인',
-  severe_uncertainty:'원음 대조 필요',repetition:'반복 인식 확인',
-};
 const sessionStates = {live:'수집 중',listening:'수집 대기',interrupted:'수집 중단',ended:'수집 종료'};
 const gapReasons = {interrupted:'수집 중단',updates_missing:'갱신 누락'};
 const wallClock = new Intl.DateTimeFormat('ko-KR', {
@@ -35,7 +28,6 @@ const koreanDate = new Intl.DateTimeFormat('en-CA', {
 });
 const timestamp = value => typeof value === 'string' && isoTimestamp.test(value) && Number.isFinite(Date.parse(value));
 const safeTitle = value => typeof value === 'string' && Boolean(value.trim()) && !/[\x00-\x1f\x7f]/u.test(value) && value.length <= 240;
-const mixed = (cue, ids) => ids.has(cue.id) || cue.flags.some(flag => mixedFlags.has(flag));
 
 function jsonFile(file) {
   if (fs.statSync(file).size > 64 * 1024 * 1024) throw Error('입력 파일이 너무 큽니다. ' + file);
@@ -58,10 +50,16 @@ function officialUrl(value, type, id) {
 
 function loadExporter() {
   const bundled = path.join(__dirname, 'exports.js');
-  const source = fs.existsSync(bundled) ? bundled : path.join(__dirname,'../dist/exports.js');
-  global.window = {};
-  require(source);
-  return window.CouncilExports;
+  const current = path.join(__dirname,'../dist/exports.js');
+  const source = fs.existsSync(bundled) ? bundled : current;
+  global.window ??= {};
+  const loaded = require(source);
+  const api = loaded.minutesText ? loaded : window.CouncilExports;
+  if (api.liveLine) return api;
+  const currentLine = source !== current && fs.existsSync(current) && require(current).liveLine;
+  // Older portable copies ship only a browser exporter and this CLI.
+  const clock = new Intl.DateTimeFormat('en-GB', {timeZone:'Asia/Seoul', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'});
+  return {...api, liveLine:currentLine || ((at,text) => '[' + clock.format(Date.parse(at)) + '] ' + text.replace(/\s+/gu,' ').trim())};
 }
 
 function loadCatalog(directory) {
@@ -77,24 +75,6 @@ function loadCatalog(directory) {
   }
   return rows;
 }
-function publisherClock(value) {
-  const ms = Math.round(value * 1000);
-  const pad = n => String(n).padStart(2,'0');
-  return [pad(Math.floor(ms/3600000)),pad(Math.floor(ms/60000)%60),pad(Math.floor(ms/1000)%60)].join(':') +
-    '.' + String(ms%1000).padStart(3,'0');
-}
-
-function speaker(cue, mixedCues) {
-  if (mixed(cue,mixedCues) || cue.flags.some(flag => reviewFlags.has(flag))) {
-    return '발언자 미확인';
-  }
-  const name = safeTitle(cue.speaker?.name) ? cue.speaker.name.trim() : '';
-  const role = safeTitle(cue.speaker?.role) ? cue.speaker.role.trim() : '';
-  if (name) return [name,role].filter(Boolean).join(' ') + ' · 자동 추정';
-  if (role) return role + ' · 역할 자동 추정 · 실명 미확인';
-  return '발언자 미확인';
-}
-
 function loadArchive(options, catalog) {
   const {value:snapshot, bytes} = jsonFile(options.minutes);
   const minutes = snapshot?.minutes || snapshot;
@@ -151,13 +131,13 @@ function loadArchive(options, catalog) {
     officialVideo:video ? officialUrl(video, 'vod', id) : null,
     liveSource,filename:previous?.filename || [date,localName,'AI_회의록_초안',id].join('_'),
     status:sessionStates[minutes.status] || '상태 미확인',
-    snapshotSha256:digest(bytes),
+    snapshotSha256:digest(bytes),transcriptFormat:'kst-line-v1',
   };
   if (mixedCues.size) metadata.mixedCueIds = [...mixedCues].sort();
   return {metadata,minutes,previous,mixedCues};
 }
 
-function archiveLines({metadata,minutes,mixedCues}) {
+function archiveLines({metadata,minutes}, liveLine) {
   const lines = [
     metadata.title, 'AI 생성 회의록 초안 · 미검토',
     '', '성남시의회 생중계 공유 자막 수집본', '회의일  ' + metadata.date,
@@ -169,25 +149,15 @@ function archiveLines({metadata,minutes,mixedCues}) {
     ...(metadata.officialVideo ? ['같은 회의 공식 영상  ' + metadata.officialVideo] : []),
     '공식 생중계 출처  ' + metadata.liveSource, '',
     '수집된 구간을 모두 실었습니다. 수집 시작 전과 마지막 수집 이후, 기록에 없는 중단은 빠졌을 수 있습니다.',
-    '자동 인식 원문, 자동 추정과 대조 표시를 공식 영상에서 확인해 주세요.',
-    '구간의 경과 시간은 자막 수집 시스템 기준입니다. 공식 다시보기 재생 위치와 차이가 있습니다.',
     '', '기록된 수집 중단 (' + metadata.gapCount + '건)',
   ];
   for (const gap of minutes.gaps) {
     lines.push(kst(gap.start) + ' ~ ' + (gap.end ? kst(gap.end) : '수집본에서 재개 시각 미확인') +
       ' · ' + (Object.hasOwn(gapReasons,gap.reason) ? gapReasons[gap.reason] : '수집 중단'));
   }
-  lines.push('','발언 기록');
+  lines.push('','발언 기록 · 한국시간');
   for (const cue of minutes.cues) {
-    const flags = cue.flags.map(flag => Object.hasOwn(flagLabels,flag) ? flagLabels[flag] : flag);
-    if (mixedCues.has(cue.id)) flags.unshift('질문과 답변이 같은 구간에 포함 · 공식 영상 대조');
-    else if (mixed(cue,mixedCues)) flags.unshift('두 발화 이상 가능 · 공식 영상 대조');
-    lines.push('['+publisherClock(cue.start)+' ~ '+publisherClock(cue.end)+'] 기록 '+cue.id+' · '+speaker(cue,mixedCues));
-    lines.push('수집 시각(한국시간)  '+kst(cue.observedAt));
-    if (flags.length) lines.push('대조 표시  '+flags.join(' · '));
-    lines.push(cue.text);
-    if (typeof cue.rawText === 'string' && cue.rawText !== cue.text) lines.push('인식 원문  '+cue.rawText);
-    lines.push('');
+    lines.push(liveLine(cue.observedAt,cue.text));
   }
   return lines;
 }
@@ -253,14 +223,14 @@ async function saveArchive(directory, options, catalog) {
       Date.parse(metadata.lastCapturedAt) < Date.parse(previous.lastCapturedAt) || metadata.cueCount < previous.cueCount)) {
     throw Error('보관 중인 자료보다 오래되었거나 수집 기록이 적습니다. ' + metadata.id);
   }
-  if (previous && ['title','date','officialVideo','liveSource','snapshotSha256'].every(key => previous[key] === metadata[key]) &&
+  if (previous && ['title','date','officialVideo','liveSource','snapshotSha256','transcriptFormat'].every(key => previous[key] === metadata[key]) &&
       JSON.stringify(previous.mixedCueIds || []) === JSON.stringify(metadata.mixedCueIds || []) &&
       types.every(extension => documentMatches(path.join(directory,fileName(previous,extension)),previous.files?.[extension]))) {
     console.log('이미 같은 수집본이 보관되어 있습니다. ' + metadata.id);
     return catalog;
   }
-  const {minutesText,minutesHwpx} = loadExporter();
-  const model = {minutesLines:archiveLines(input)};
+  const {minutesText,minutesHwpx,liveLine} = loadExporter();
+  const model = {minutesLines:archiveLines(input,liveLine)};
   const documents = {txt:Buffer.from(minutesText(model),'utf8'),hwpx:Buffer.from(await minutesHwpx(model).arrayBuffer())};
   if (types.some(extension => documents[extension].length > fileLimit)) {
     throw Error('회의록 다운로드 파일의 크기 한도를 넘었습니다. ' + metadata.id);
@@ -310,4 +280,5 @@ async function main() {
   }
 }
 
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
+else module.exports = {archiveLines, loadExporter};

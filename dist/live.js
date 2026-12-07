@@ -7,18 +7,52 @@
   let pollTimer, scheduleTimer, refreshTimer, liveVisible = true;
   let scheduleDate = '', scheduleGeneration = 0, scheduleLoading = false, linkedHistorical = false;
   const video = el('live-video'), frame = el('live-video-placeholder'), captions = el('live-captions');
+  const playButton = el('live-play');
+  const committeeStills = new Map([
+    ['의회운영위원회', '5550'], ['도시건설위원회', '5551'], ['경제환경위원회', '5552'],
+    ['행정교육위원회', '5554'], ['문화복지체육위원회', '5555']
+  ]);
+  const stillFor = item => committeeStills.get(item.committee) || committeeStills.get(item.title) || '';
+  let shelfItems = '';
   let hls, retry, mode = '', generation = 0, lastShared = null, localCues = [];
   let historyGeneration = 0, historyScrollPending = false;
   const reportTools=window.CouncilPersonalCaptionReport;
   const reportMode=reportTools?.modeFor?.(location.origin);
-  const showReportForm=reportMode==='hosted' ? reportTools.bindForm(el('live-report'),el('caption-report-template')) : null;
+  const preview=location.protocol==='http:' && ['localhost','127.0.0.1','[::1]'].includes(location.hostname) &&
+    !!document.head?.querySelector('meta[name="council-live-preview"][content="local-reports"]');
+  let independent=false, autoAttempted=false, manuallyStopped=false, localClaim=null;
+  let localTimeOrigin=null;
+  const defaultGuide=el('live-caption-guide')?.textContent;
+  const showReportForm=reportMode==='hosted' ? reportTools.bindForm(el('live-report'),el('caption-report-template'),closeReport) : null;
   const reportDrafts=new Map();
   let sharedHold=null, selectedReport=null;
-  const historySize=220, historyOverlap=56;
-  let sharedArchive=null, historyWindow=null, historyLoad=null, historyError='';
+  const historyPage=60;
+  let sharedRows=[], archiveLoaded=false, historyLoad=null, historyError='';
+  let firstVisibleId=null, followsLatest=true, lastScrollTop=0;
 
-  function report(text) { el('caption-status').textContent = text; }
-  function stopPlayer() { clearTimeout(retry); hls?.destroy(); hls = null; }
+  function report(text) {
+    const status=el('caption-status');
+    if (status.textContent!==text) status.textContent=text;
+  }
+  function broadcastState(state, label) {
+    el('live-status').textContent = label;
+    if (frame.parentElement) frame.parentElement.dataset.liveState = state;
+  }
+  function showPoster(message, canPlay = false) {
+    frame.hidden = false;
+    frame.querySelector('p').textContent = message;
+    if (playButton) playButton.hidden = !canPlay;
+  }
+  function stopPlayer() {
+    clearTimeout(retry); hls?.destroy(); hls = null;
+    if (playButton) playButton.hidden = true;
+  }
+  function playBroadcast() {
+    return video.play().catch(() => {
+      el('live-note').textContent = '방송 재생을 다시 시도하거나 공식 중계 페이지를 이용하세요.';
+    });
+  }
+  if (playButton) playButton.onclick = () => { if (!playButton.hidden && liveVisible) void playBroadcast(); };
   function openBroadcast() {
     stopPlayer(); clearTimeout(scheduleTimer);
     if (!liveVisible || mode === 'tab' || !meeting) return;
@@ -35,10 +69,11 @@
     }
     if ((Number.isFinite(startAt) && now < startAt) || (Number.isFinite(endAt) && now > endAt)) {
       inlineFrame.hidden = true; inlineFrame.removeAttribute('src'); video.hidden = false;
-      frame.hidden = false;
       const ended = Number.isFinite(endAt) && now > endAt;
-      el('live-status').textContent = ended ? '방송 일정 종료' : '방송 예정';
-      frame.querySelector('p').textContent = ended ? '지난 회의는 공식 중계 페이지에서 확인하세요.' : '방송 예정 시간 전입니다.';
+      if (independent && ended && mode) window.CouncilTabCapture?.stop();
+      broadcastState('waiting', ended ? '방송 일정 종료' : '방송 예정');
+      showPoster(ended ? '방송 일정이 끝났습니다.' : '방송 시작을 기다리고 있습니다.');
+      if (independent) report(ended ? '방송 일정이 종료되었습니다.' : '방송이 시작되면 이 브라우저에서 자막을 만듭니다.');
       return;
     }
     if (meeting.provider === 'youtube' && meeting.youtubeId) {
@@ -46,41 +81,64 @@
       inlineFrame.hidden = false;
       inlineFrame.src = `https://www.youtube.com/embed/${encodeURIComponent(meeting.youtubeId)}`;
       frame.hidden = true;
-      el('live-status').textContent = '유튜브 중계';
+      broadcastState('external', '유튜브 중계');
       el('live-note').textContent = '영상이 표시되지 않으면 유튜브에서 시청하세요. 개인 자막은 다른 탭 공유를 이용하세요.';
       return;
     }
     inlineFrame.hidden = true; inlineFrame.removeAttribute('src'); video.hidden = false;
     if (!playlist) {
-      frame.hidden = false;
-      el('live-status').textContent = '공식 페이지에서 시청';
-      frame.querySelector('p').textContent = '공식 중계 페이지에서 확인하세요.';
+      broadcastState('external', '공식 페이지에서 시청');
+      showPoster('공식 중계 페이지에서 시청할 수 있습니다.');
       return;
     }
     const currentSelection = selection;
-    el('live-status').textContent = '영상 연결 중';
+    broadcastState('connecting', '영상 연결 중');
     video.crossOrigin = 'anonymous';
     if (window.Hls?.isSupported()) {
       hls = new Hls({lowLatencyMode:false,liveSyncDurationCount:2});
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (!data.fatal || currentSelection !== selection) return;
-        stopPlayer(); el('live-status').textContent = '영상 재연결 중';
+        if (independent && mode==='player') { window.CouncilTabCapture?.stop(); autoAttempted=false; }
+        stopPlayer(); broadcastState('connecting', '영상 재연결 중');
+        showPoster('방송에 다시 연결하고 있습니다.');
         retry = setTimeout(() => { if (currentSelection === selection) openBroadcast(); }, 7000);
       });
       hls.loadSource(playlist); hls.attachMedia(video);
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) video.src = playlist;
     else {
-      el('live-status').textContent = '공식 페이지에서 시청';
-      frame.querySelector('p').textContent = '아래 공식 중계 보기에서 재생하세요.';
+      broadcastState('external', '공식 페이지에서 시청');
+      showPoster('공식 중계 페이지에서 시청할 수 있습니다.');
       return;
     }
-    if (!sharedHold) video.play().catch(() => { el('live-note').textContent = '플레이어의 재생 버튼을 눌러 주세요.'; });
+    showPoster('방송 영상에 연결하고 있습니다.', !sharedHold);
+    if (!sharedHold) void playBroadcast();
   }
   video.addEventListener('playing', () => {
-    frame.hidden = true; el('live-status').textContent = mode === 'tab' ? '공유 탭 재생 중' : '영상 재생 중';
+    const restoreFocus = playButton && document.activeElement === playButton;
+    frame.hidden = true;
+    broadcastState('playing', mode === 'tab' ? '공유 탭 재생 중' : '영상 재생 중');
+    if (restoreFocus) video.focus({preventScroll:true});
     el('live-note').textContent = video.muted ? '소리를 들으려면 플레이어의 음소거를 해제하세요.' : '';
+    autoStart();
   });
-  video.addEventListener('loadeddata', () => { frame.hidden = true; });
+  video.addEventListener('pause', () => {
+    if (!frame.hidden || !liveVisible || frame.parentElement?.dataset.liveState !== 'playing') return;
+    broadcastState('paused', '일시정지');
+  });
+  function autoStart() {
+    if (!independent || mode || autoAttempted || manuallyStopped || !liveVisible || document.hidden || video.paused || video.ended ||
+        video.readyState<2 || Date.now()<Date.parse(meeting.scheduledAt) || Date.now()>Date.parse(meeting.endsAt)) return;
+    autoAttempted=true;
+    void start('player');
+  }
+  document.addEventListener?.('visibilitychange',()=>{ if (!document.hidden) autoStart(); });
+  video.addEventListener('loadeddata', () => {
+    if (!video.paused || mode === 'tab') frame.hidden = true;
+    else if (playButton && !playButton.hidden) {
+      broadcastState('paused', '재생 대기');
+      frame.querySelector('p').textContent = '방송을 재생할 수 있습니다.';
+    }
+  });
   function stamp(seconds) {
     const n = Math.max(0, Math.floor(Number(seconds) || 0));
     return `${String(Math.floor(n / 3600)).padStart(2,'0')}:${String(Math.floor(n / 60) % 60).padStart(2,'0')}:${String(n % 60).padStart(2,'0')}`;
@@ -116,26 +174,37 @@
     return !!reportMode && (!mode || (mode==='player' && !!showReportForm && meeting?.provider==='hls')) && !!meetingId &&
       meeting?.officialPage===reportTools.officialLiveUrl(meetingId);
   }
-  function sharedTail() { return sharedHold?.cues || lastShared?.cues || []; }
-  function shownShared() { return historyWindow?.cues || sharedTail(); }
+  function currentRows() {
+    return mode || independent ? localCues : sharedHold?.cues || sharedRows;
+  }
+  function firstShown(rows) {
+    const pinned=firstVisibleId===null ? -1 : rows.findIndex(cue=>cue.id===firstVisibleId);
+    return pinned>=0 ? pinned : Math.max(0,rows.length-historyPage);
+  }
+  function shownShared() { return currentRows().slice(firstShown(currentRows())); }
+  function canLoadHistory() {
+    return firstShown(currentRows())>0 || (!mode && !independent && !archiveLoaded && /^[1-9]\d{0,7}$/.test(meetingId));
+  }
   function updateSharedHistoryControl() {
     const panel=el('live-history-controls');
     if (!panel) return;
-    panel.hidden=!meeting || !!mode;
-    const {first=0,end=0}=historyWindow || {};
-    el('live-history-first').disabled=!!historyLoad || !!historyWindow && first===0;
-    el('live-history-earlier').disabled=!!historyLoad || !!historyWindow && first===0;
-    el('live-history-newer').disabled=!!historyLoad || !historyWindow || end>=sharedArchive.length;
-    el('live-history-latest').disabled=!historyWindow;
+    const available=canLoadHistory(), fits=captions.scrollHeight<=captions.clientHeight+2;
+    const load=el('live-history-load');
+    const latest=el('live-history-latest');
+    latest.hidden=followsLatest || !currentRows().length;
+    load.hidden=!available || !!historyLoad || (!fits && !historyError);
+    load.textContent=historyError ? '앞선 기록 다시 불러오기' : '앞선 기록 불러오기';
     const status=el('live-history-range');
-    const message=historyLoad?'앞선 자막을 불러오는 중입니다.':historyError ||
-      (historyWindow?`${first+1}–${end} / ${sharedArchive.length}개 수집 자막`:'최근 공유 자막');
+    const message=historyLoad ? '앞선 자막을 불러오는 중입니다.' : historyError;
+    panel.hidden=!message && load.hidden;
     if (status.textContent!==message) status.textContent=message;
   }
-  function resetSharedHistory() {
+  function resetSharedHistory(keepShared=false) {
     historyLoad?.abort();
-    historyLoad=sharedArchive=historyWindow=null;
+    historyLoad=null;
+    if (!keepShared) { sharedRows=[]; archiveLoaded=false; }
     historyError='';
+    firstVisibleId=null; followsLatest=true; lastScrollTop=0;
   }
   async function loadSharedArchive() {
     const request=new AbortController(), chosen=selection, id=meetingId;
@@ -150,8 +219,9 @@
       const rows=archive.cues.filter(cue=>typeof cue?.id==='string' && Number.isFinite(cue.start) && Number.isFinite(cue.end) &&
         cue.end>cue.start && typeof cue.text==='string');
       const trusted=archive.speakerAttributionApplied===true ? rows : rows.map(cue=>({...cue,speaker:undefined}));
-      sharedArchive=uniqueCues([...trusted,...sharedTail()]);
-      if (!sharedArchive.length) { historyError='아직 쌓인 공유 자막이 없습니다.'; return false; }
+      sharedRows=mergeShared(trusted,sharedRows);
+      if (sharedHold) sharedHold.cues=mergeShared(trusted.filter(cue=>cue.start<(sharedHold.cues[0]?.start ?? Infinity)),sharedHold.cues);
+      archiveLoaded=true;
       return true;
     } catch (_) {
       if (historyLoad===request && selection===chosen && !mode) historyError='회의의 누적 자막을 불러오지 못했습니다.';
@@ -161,41 +231,55 @@
       if (historyLoad===request) { historyLoad=null; updateSharedHistoryControl(); }
     }
   }
-  async function browseSharedHistory(direction) {
-    if (!meeting || mode || historyLoad) return;
-    if (direction==='latest') {
-      resetSharedHistory();selectedReport=null;render(sharedTail());captions.scrollTop=captions.scrollHeight;return;
-    }
-    const anchor=direction==='earlier' ? captions.querySelector('[data-live-cue]') : null;
-    const anchorId=anchor?.dataset.liveCue, anchorTop=anchor?.getBoundingClientRect().top;
-    const firstId=shownShared()[0]?.id, chosen=selection;
-    if (!sharedArchive && !await loadSharedArchive()) return;
-    if (chosen!==selection || mode || !sharedArchive?.length) return;
-    const length=sharedArchive.length;
-    const before=historyWindow ? historyWindow.first : sharedArchive.findIndex(cue=>cue.id===firstId);
-    let end;
-    if (direction==='first') end=Math.min(historySize,length);
-    else if (direction==='newer') end=Math.min(length,historyWindow.end+historySize-historyOverlap);
-    else end=Math.min(length,Math.max(historySize,(before<0 ? length : before)+historyOverlap));
-    const first=Math.max(0,end-historySize);
-    historyWindow={first,end,cues:sharedArchive.slice(first,end)};
-    render(shownShared());
-    const matched=anchorId && Array.from(captions.querySelectorAll('[data-live-cue]')).find(row=>row.dataset.liveCue===anchorId);
-    if (matched) captions.scrollTop+=matched.getBoundingClientRect().top-anchorTop;
-    else captions.scrollTop=direction==='earlier' ? captions.scrollHeight : 0;
+  function mergeShared(older,newer) {
+    return uniqueCues([...older,...newer]).sort((a,b)=>a.start-b.start);
   }
-  for (const direction of ['first','earlier','newer','latest'])
-    el('live-history-'+direction)?.addEventListener('click',()=>void browseSharedHistory(direction));
-  captions.addEventListener('wheel',event=>{
-    if (!historyError && event.deltaY<0 && captions.scrollTop<3 && (!historyWindow || historyWindow.first>0))
-      void browseSharedHistory('earlier');
+  async function loadEarlier() {
+    if (!meeting || historyLoad || !canLoadHistory()) return;
+    const rows=currentRows();
+    const beforeId=rows[firstShown(rows)]?.id, chosen=selection;
+    followsLatest=false; firstVisibleId=beforeId ?? null;
+    // Use the buffered window first, then fetch the meeting's cumulative record once.
+    if (!firstShown(rows) && !mode && !independent && !archiveLoaded && !await loadSharedArchive()) return;
+    if (chosen!==selection || followsLatest) return;
+    const updated=currentRows();
+    const before=beforeId===undefined ? updated.length : updated.findIndex(cue=>cue.id===beforeId);
+    firstVisibleId=updated[Math.max(0,before-historyPage)]?.id ?? null;
+    render(updated);
+  }
+  el('live-history-load')?.addEventListener('click',()=>void loadEarlier());
+  el('live-history-latest')?.addEventListener('click',()=>{
+    followsLatest=true; firstVisibleId=null;
+    render(currentRows(),true);
+    captions.focus({preventScroll:true});
+  });
+  captions.addEventListener('scroll',()=>{
+    const top=captions.scrollTop, before=lastScrollTop;
+    if (top===before) return;
+    lastScrollTop=top;
+    if (top<before) {
+      firstVisibleId ??= currentRows()[firstShown(currentRows())]?.id ?? null;
+      followsLatest=false;
+      if (top<48 && !historyError) void loadEarlier();
+    } else if (!historyLoad && captions.scrollHeight-top-captions.clientHeight<24) {
+      followsLatest=true;
+      firstVisibleId=null;
+    }
+    updateSharedHistoryControl();
   },{passive:true});
+  captions.addEventListener('wheel',event=>{
+    if (event.deltaY<0 && captions.scrollTop<3 && !historyError) void loadEarlier();
+  },{passive:true});
+  captions.addEventListener('keydown',event=>{
+    if (event.target===captions && ['Home','PageUp','ArrowUp'].includes(event.key) && captions.scrollTop<3 && !historyError)
+      void loadEarlier();
+  });
   function reportContext(cue) {
     if (!reportSupported()) return null;
-    const observed=mode==='player' && Number.isFinite(cue.observedAt) ? cue.observedAt : Date.parse(cue.observedAt);
+    const observed=(independent || mode==='player') && Number.isFinite(cue.observedAt) ? cue.observedAt : Date.parse(cue.observedAt);
     const at=new Date(observed);
     if (!Number.isFinite(at.getTime())) return null;
-    const observedAt=mode==='player' ? at.toISOString() : cue.observedAt;
+    const observedAt=independent || mode==='player' ? at.toISOString() : cue.observedAt;
     if (!reportTools.koreanWallTime(observedAt)) return null;
     const scheduled=Date.parse(meeting.scheduledAt), ended=Date.parse(meeting.endsAt);
     if (!Number.isFinite(scheduled) || !Number.isFinite(ended) || observed<scheduled-3600000 || observed>ended+3600000) return null;
@@ -206,9 +290,9 @@
     if (!reportMode) return;
     const panel=el('live-report'), hold=el('live-report-hold'), action=el('live-report-open'), status=el('live-report-status');
     if (!panel || !hold || !action || !status) return;
-    const personal=mode==='player';
+    const personal=independent || mode==='player';
     const available=reportSupported() && (personal ? localCues.length>0 : shownShared().some(cue=>reportTools.koreanWallTime(cue.observedAt)));
-    panel.hidden=!available && !selectedReport;
+    panel.hidden=showReportForm ? !selectedReport : !available && !selectedReport;
     hold.hidden=!available || personal;
     hold.setAttribute('aria-pressed',String(!!sharedHold));
     hold.textContent=sharedHold?'재생 재개':'자막 멈추기';
@@ -225,27 +309,44 @@
     const message=selectedReport?.status || (personal?'제보할 개인 자막 줄을 선택하세요.':sharedHold?'멈춘 목록에서 신고할 자막 줄을 선택하세요.':'신고할 자막 줄을 선택하면 목록이 멈춥니다.');
     if (status.textContent!==message) status.textContent=message;
   }
-  function holdShared() {
+  function holdShared(forReport=false) {
     if (sharedHold || !shownShared().length || !reportSupported()) return;
-    sharedHold={cues:lastShared?.cues||[],wasPlaying:!video.paused && !video.hidden};
+    sharedHold={cues:sharedRows,wasPlaying:!video.paused && !video.hidden,forReport};
     if (sharedHold.wasPlaying) video.pause();
+  }
+  function releaseHold() {
+    const resume=sharedHold.wasPlaying;
+    sharedHold=null;selectedReport=null;
+    render(currentRows());
+    if (resume && liveVisible && !document.hidden && video.paused && !video.ended) video.play().catch(()=>{});
   }
   function toggleSharedHold() {
     if (!reportSupported()) return;
-    if (!sharedHold) { holdShared(); updateSharedReportControl(); return; }
-    const resume=sharedHold.wasPlaying;
-    sharedHold=null;selectedReport=null;
-    render(shownShared());
-    if (resume && liveVisible) video.play().catch(()=>{});
+    if (sharedHold) releaseHold();
+    else { holdShared(); updateSharedReportControl(); }
+  }
+  function closeReport() {
+    if (!selectedReport) return;
+    const restoreFocus=liveVisible && el('live-report').contains(document.activeElement);
+    selectedReport=null;
+    if (sharedHold?.forReport) releaseHold();
+    else render(currentRows());
+    if (restoreFocus) captions.focus({preventScroll:true});
   }
   el('live-report-hold')?.addEventListener('click',toggleSharedHold);
-  el('live-report-cancel')?.addEventListener('click',()=>{
-    selectedReport=null;
-    render(mode==='player' ? localCues : shownShared());
+  video.addEventListener('play',()=>{
+    if (sharedHold && !video.paused) sharedHold.wasPlaying=false;
+  });
+  el('live-report-cancel')?.addEventListener('click',closeReport);
+  el('live-panel').addEventListener('keydown',event=>{
+    if (event.key==='Escape' && !event.isComposing && !event.defaultPrevented && selectedReport) {
+      event.preventDefault();
+      closeReport();
+    }
   });
   function chooseSharedReport(cue,context) {
-    const personal=mode==='player';
-    if (!personal) { holdShared(); if (!sharedHold) return; }
+    const personal=independent || mode==='player';
+    if (!personal) { holdShared(true); if (!sharedHold) return; }
     const key=(personal?'personal:':'shared:')+context.cueId;
     const signature=JSON.stringify(context), existing=reportDrafts.get(key);
     const time=reportTools.koreanWallTime(context.observedAt);
@@ -258,7 +359,7 @@
       reportDrafts.set(key,recent);
     }
     selectedReport=recent;
-    render(personal ? localCues : shownShared());
+    render(currentRows());
     if (recent.url && reportMode==='local') void reportTools.bridgeReady().then(available=>{
       if (selectedReport!==recent || available) return;
       recent.status=time+' 자막을 선택했습니다. 먼저 GitHub_이슈_연결.cmd를 실행한 뒤 신고 양식을 열어 주세요.';
@@ -295,6 +396,22 @@
     link.href=href; link.target='_blank'; link.rel='noopener noreferrer';
     details.append(link);
     return true;
+  }
+  function appendTermSuggestions(content, words) {
+    const candidates=[
+      ...(window.CouncilCommitteeTerms?.suggestions(meeting,words) || []),
+      ...(window.CouncilDepartmentReview?.suggestions(words,meeting.agenda) || [])
+    ];
+    for (const {heard,official,source} of candidates) {
+      const note=document.createElement('small');
+      note.className='cue-review'; note.textContent=`표기 후보 · ${heard} → ${official}`;
+      if (source?.startsWith('https://')) {
+        const link=document.createElement('a');
+        link.href=source; link.textContent='공식 근거'; link.target='_blank'; link.rel='noopener noreferrer';
+        note.append(' ',link);
+      }
+      content.append(note);
+    }
   }
   function speakerEvidence(cue, byId) {
     const evidence = cue.speaker?.evidence;
@@ -340,23 +457,29 @@
     }
     target.textContent = label; target.hidden = false;
   }
-  function render(cues) {
+  const koreanClock=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  function cueClock(cue) {
+    const observed=cue?.observedAt;
+    if ((!Number.isFinite(observed) && (typeof observed!=='string' || !observed.trim())) ||
+        !Number.isFinite(new Date(observed).getTime())) return '';
+    return koreanClock.format(new Date(observed));
+  }
+  function render(rows, jumpToLatest=false) {
     renderNameplateStatus();
+    const latest=rows.at(-1);
+    const cues=rows.slice(firstShown(rows));
     const scrollTop=captions.scrollTop;
-    const follow = captions.scrollHeight-captions.scrollTop-captions.clientHeight < 80;
     const box=captions.getBoundingClientRect?.();
-    const anchor=box && (!follow || historyWindow || sharedHold) ?
+    const anchor=box && (!followsLatest || sharedHold) ?
       Array.from(captions.querySelectorAll('[data-live-cue]')).find(row=>row.getBoundingClientRect().bottom>box.top) : null;
     const anchorTop=anchor?.getBoundingClientRect().top;
     const focusedId=captions.contains?.(document.activeElement) ? document.activeElement?.dataset?.reportCue : undefined;
     let restoreFocus, scrollAnchor;
     const expanded = new Set(Array.from(captions.querySelectorAll('details[open]'), item => item.dataset.cue));
     captions.replaceChildren();
-    const latest = cues.at(-1);
-    el('live-speaker-name').textContent = latest ? speakerLabel(latest) : '발언자 미확인';
     const recentLink = el('live-speaker-recent');
     if (recentLink) {
-      const recent = !mode && [...cues].reverse().find(cue => String(cue.speaker?.name || '').trim() && cue.id != null);
+      const recent = !mode && rows.findLast(cue => String(cue.speaker?.name || '').trim() && cue.id != null);
       const available = !mode && lastShared && String(lastShared.meetingId) === meetingId;
       recentLink.hidden = !available;
       if (available) {
@@ -369,27 +492,30 @@
         recentLink.textContent = recent ? `이름이 추정된 최근 발언 · ${time} · ${speakerLabel(recent)} · 원문 보기` : '이 회의에서 이름이 추정된 최근 발언 보기';
       } else { recentLink.removeAttribute('href'); recentLink.textContent = ''; }
     }
-    const latestTime = latest ? (latest.observedAt && Number.isFinite(new Date(latest.observedAt).getTime()) ? new Date(latest.observedAt).toLocaleTimeString('ko-KR', {timeZone:'Asia/Seoul',hour12:false}) : stamp(latest.start)) : '';
-    const method = latest && hasSpeaker(latest) ? String(latest.speaker.method || '').slice(0, 100) : '';
-    el('live-speaker-meta').textContent = latest ? [latestTime, method, hasSpeaker(latest) ? '자동 추정 · 확인 필요' : '확인된 이름·직책 없음'].filter(Boolean).join(' · ') : '자막을 기다리는 중';
     const named = cues.filter(cue => String(cue.speaker?.name || '').trim()).length;
     const roles = cues.filter(cue => !String(cue.speaker?.name || '').trim() && String(cue.speaker?.role || '').trim()).length;
     const filtered = el('live-speaker-filter').checked;
     const shown = filtered ? cues.filter(hasSpeaker) : cues;
-    const byId = new Map(cues.map(item => [String(item.id), item]));
+    const byId = new Map(rows.map(item => [String(item.id), item]));
     el('live-speaker-count').textContent = `전체 ${cues.length}건 중 이름 ${named}건 · 역할만 ${roles}건${filtered ? ` · 표시 ${shown.length}건` : ''}`;
-    if (filtered && !shown.length) {
+    if (filtered && cues.length && !shown.length) {
       const empty = document.createElement('p'); empty.className = 'cue-speaker-empty'; empty.textContent = '이름이나 직책이 표시된 발언이 없습니다.'; captions.append(empty);
     }
+    const personalPlayer=meeting?.provider==='hls' && (mode==='player' || (independent && !mode));
     for (const cue of shown) {
       const line = document.createElement('p'), time = document.createElement('time'), content = document.createElement('span');
       line.dataset.liveCue=String(cue.id);
+      if (cue===latest) line.setAttribute('aria-current','true');
       if (anchor?.dataset.liveCue===line.dataset.liveCue) scrollAnchor=line;
+      const clock=cueClock(cue);
       const interval = `수집 구간 ${stamp(cue.start)} ~ ${stamp(cue.end)}`;
-      time.textContent = cue.observedAt ? new Date(cue.observedAt).toLocaleTimeString('ko-KR', {timeZone:'Asia/Seoul',hour12:false}) : stamp(cue.start);
-      time.title = interval;
-      const person = document.createElement('strong'); person.className = 'cue-speaker'; person.textContent = speakerLabel(cue); content.append(person);
-      if (cue.speaker && speakerLabel(cue) !== '발언자 미확인') {
+      time.textContent = clock || stamp(cue.start);
+      time.title = clock ? `한국시간 ${clock} · ${interval}` : `수집 시작 후 ${stamp(cue.start)} · ${interval}`;
+      time.setAttribute('aria-label',clock ? `한국시간 ${clock}` : `수집 시작 후 ${stamp(cue.start)}`);
+      if (clock) time.setAttribute('datetime',new Date(cue.observedAt).toISOString());
+      else if (Number.isFinite(cue.start) && cue.start>=0) time.setAttribute('datetime',`PT${Math.floor(cue.start)}S`);
+      if (hasSpeaker(cue)) {
+        const person = document.createElement('span'); person.className = 'cue-speaker'; person.textContent = speakerLabel(cue); content.append(person);
         const details = document.createElement('details'), summary = document.createElement('summary'), reason = document.createElement('small');
         details.className = 'cue-speaker-evidence'; details.dataset.cue = String(cue.id) + ':speaker'; details.open = expanded.has(details.dataset.cue);
         summary.textContent = '발언자 추정 근거';
@@ -413,12 +539,14 @@
         if (focusedId===context.cueId) restoreFocus=text;
       }
       const sourceText = String((cue.flags?.includes('segment_review') && cue.rawText) || cue.text || '');
-      const corrected = !rejected(cue) && safeText(cue) !== sourceText;
+      const isRejected=rejected(cue);
+      const corrected = !isRejected && text.textContent !== sourceText;
       if (corrected) { const label = document.createElement('small'); label.className = 'cue-review'; label.textContent = '문맥 교정됨 · 원문 대조'; content.append(label); }
+      if (personalPlayer && !isRejected) appendTermSuggestions(content,text.textContent);
       if (Array.isArray(cue.flags) && cue.flags.length) {
         const flag = document.createElement('small'); flag.className = 'cue-review'; flag.textContent = `검토 필요: ${reviewFlags(cue).join(', ')}`; content.append(flag);
       }
-      if (rejected(cue)) {
+      if (isRejected) {
         const details = document.createElement('details'), summary = document.createElement('summary'), raw = document.createElement('small');
         details.dataset.cue = cue.id;
         details.open = expanded.has(cue.id);
@@ -429,19 +557,20 @@
       }
       line.append(time, content); captions.append(line);
     }
-    if (follow && !expanded.size && !sharedHold && !historyWindow) captions.scrollTop = captions.scrollHeight;
+    if (jumpToLatest || (followsLatest && !expanded.size && !sharedHold && !focusedId)) captions.scrollTop = captions.scrollHeight;
     else {
       captions.scrollTop=scrollTop;
       if (scrollAnchor) captions.scrollTop+=scrollAnchor.getBoundingClientRect().top-anchorTop;
     }
+    lastScrollTop=captions.scrollTop;
     restoreFocus?.focus({preventScroll:true});
     updateSharedReportControl();
     updateSharedHistoryControl();
     el('live-save').disabled = !cues.length;
   }
-  el('live-speaker-filter').addEventListener('change', () => render(mode ? localCues : shownShared()));
+  el('live-speaker-filter').addEventListener('change', () => render(currentRows()));
   async function loadSpeakerHistory() {
-    if (!/^[1-9]\d{0,7}$/.test(meetingId)) return;
+    if (independent || !/^[1-9]\d{0,7}$/.test(meetingId)) return;
     const panel = el('live-speaker-history'), status = el('live-speaker-history-status'), list = el('live-speaker-history-list');
     const ticket = ++historyGeneration, selected = selection, id = meetingId;
     list.replaceChildren();
@@ -555,8 +684,12 @@
           const changed = !lastShared || JSON.stringify(lastShared.cues) !== JSON.stringify(data.cues) || JSON.stringify(lastShared.nameplateStatus) !== JSON.stringify(data.nameplateStatus);
           data.cues = uniqueCues(data.cues);
           lastShared = data;
+          if (changed && data.cues.length) {
+            const boundary=data.cues[0].start;
+            sharedRows=mergeShared(sharedRows.filter(cue=>cue.start<boundary),data.cues);
+          }
           if (!mode) {
-            if (!sharedHold && !historyWindow) { if (changed) render(data.cues); else renderNameplateStatus(); }
+            if (!sharedHold) { if (changed) render(currentRows()); else renderNameplateStatus(); }
             report(sharedStatus(data));
           }
         }
@@ -576,43 +709,108 @@
     }
   }
   function controls(busy) {
-    el('player-captions').hidden = busy; el('capture-start').hidden = busy; el('capture-stop').hidden = !busy;
+    el('player-captions').hidden = busy || independent; el('capture-start').hidden = busy || independent; el('capture-stop').hidden = !busy;
+    el('live-local-start').hidden = busy || !independent;
+  }
+  function meetingHints() {
+    const agenda=(meeting.agenda || []).filter(item=>typeof item==='string').join(', ');
+    const members=meeting.memberRoster?.candidateOnly ? '' : (meeting.members || []).filter(item=>typeof item==='string').join(', ');
+    const staff=(meeting.staffRoster || []).filter(row=>row && !row.candidateOnly && row.name && row.role)
+      .map(row=>row.role+' '+row.name).join(', ');
+    return [meeting.title,agenda && '회의 안건: '+agenda,members && '위원 명단(출석 여부 미확인): '+members,
+      staff && '직책·이름 표기 참고: '+staff].filter(Boolean).join('. ').slice(0,500);
   }
   async function start(which) {
-    if (mode) return;
-    if (which === 'player' && (meeting?.provider === 'youtube' || !video.readyState)) { report('영상을 재생한 뒤 개인 자막을 켜 주세요. 유튜브는 다른 탭 공유를 이용하세요.'); return; }
+    if (mode || !meeting) return;
+    const locks=window.navigator?.locks;
+    if (!independent || which!=='player' || !locks) return capture(which);
+    if (localClaim?.selection===selection) return;
+    const claim={selection};
+    localClaim=claim;
+    try {
+      await locks.request('council-personal-stt:'+meetingId,{ifAvailable:true},async lock=>{
+        if (localClaim!==claim || claim.selection!==selection || !liveVisible) return;
+        if (!lock) { report('다른 탭에서 이 방송 자막을 생성하고 있습니다. 그 탭에서 중지한 뒤 여기서 시작할 수 있습니다.'); return; }
+        const finished=new Promise(resolve=>{claim.release=resolve;});
+        await capture(which,claim.release);
+        if (mode && localClaim===claim) await finished;
+      });
+    } catch (_) { if (claim.selection===selection) report('브라우저에서 자막을 시작하지 못했습니다. 이 방송 자막 시작을 눌러 주세요.'); }
+    finally { if (localClaim===claim) localClaim=null; }
+  }
+  async function capture(which, release) {
+    if (which === 'player' && (meeting?.provider === 'youtube' || !video.readyState)) {
+      report(independent ? '영상이 재생되면 이 방송 자막 시작을 눌러 주세요.' : '영상을 재생한 뒤 개인 자막을 켜 주세요. 유튜브는 다른 탭 공유를 이용하세요.'); return;
+    }
     const session = ++generation;
-    sharedHold=null;selectedReport=null;resetSharedHistory();
-    mode = which; ++historyGeneration; el('live-speaker-history').hidden = which === 'tab'; controls(true); localCues = []; el('local-save').disabled = true; el('local-save-txt').disabled = true; render(localCues);
+    const priorEnd=localCues.at(-1)?.end || 0;
+    let captureOffset=null, previousInputEnd=0;
+    sharedHold=null;selectedReport=null;resetSharedHistory(true);
+    mode = which; ++historyGeneration; el('live-speaker-history').hidden = independent || which === 'tab'; controls(true);
+    if (!independent) localCues=[];
+    el('local-save').disabled = el('local-save-txt').disabled = !localCues.length; render(localCues);
     if (which === 'tab') stopPlayer();
-    else { video.muted = false; video.play().catch(() => {}); }
+    else { if (!independent) video.muted = false; if (video.paused) video.play().catch(() => {}); }
     try {
       const recognizer = window.CouncilTabCapture;
       const handler = which === 'tab' ? recognizer.start : recognizer.startPlayer;
-      await handler({video, onCue: cue => {
-        if (session !== generation || !String(cue.text || '').trim()) return;
-        localCues.push({id:String(localCues.length+1),start:Number(cue.start),end:Number(cue.end),observedAt:cue.observedAt,text:cue.text,rawText:cue.rawText || cue.text,rejected:cue.rejected,flags:[]}); updateLocalSpeakers(); el('local-save').disabled = false; el('local-save-txt').disabled = false; render(localCues);
-      }, onStatus: text => { if (session === generation) report(`개인 자막 · ${text}`); },
-      onEnd: () => { if (session !== generation) return; mode=''; el('live-speaker-history').hidden = false; if (el('live-speaker-history').open) loadSpeakerHistory(); controls(false); if (lastShared) { render(lastShared.cues); report(sharedStatus(lastShared)); } else { render([]); report('공유 자막을 확인하는 중입니다.'); } if (which === 'tab') openBroadcast(); }});
+      await handler({video,...(independent ? {quality:'shared-grade',hints:meetingHints()} : {}), onCue: cue => {
+        if (session !== generation || mode!==which || !String(cue.text || '').trim()) return;
+        let start=Number(cue.start), end=Number(cue.end);
+        if (independent) {
+          if (!Number.isFinite(start) || !Number.isFinite(end) || start<0 || end<=start || end<=previousInputEnd) return;
+          previousInputEnd=end;
+          const lastEnd=localCues.at(-1)?.end || 0;
+          if (captureOffset===null && Number.isFinite(cue.observedAt)) {
+            // Anchor once per capture. Sample boundaries within it are more precise than packet arrival times.
+            if (localTimeOrigin===null) {
+              captureOffset=priorEnd;
+              localTimeOrigin=cue.observedAt-(start+captureOffset)*1000;
+            } else captureOffset=Math.max((cue.observedAt-localTimeOrigin)/1000-start,lastEnd-start);
+          }
+          const duration=end-start;
+          start=Math.max(lastEnd,start+(captureOffset ?? priorEnd));
+          end=start+duration;
+        }
+        localCues.push({id:String(localCues.length+1),start,end,observedAt:cue.observedAt,text:cue.text,rawText:cue.rawText || cue.text,rejected:cue.rejected,flags:cue.flags || []}); updateLocalSpeakers(); el('local-save').disabled = false; el('local-save-txt').disabled = false; render(localCues);
+      }, onStatus: text => { if (session === generation) report(`${independent?'브라우저 자체 자막':'개인 자막'} · ${text}`); },
+      onEnd: reason => {
+        release?.();
+        if (session !== generation) return;
+        mode=''; selectedReport=null; controls(false);
+        if (independent) {
+          render(localCues); report(typeof reason==='string' && reason ? reason : '이 방송의 자체 자막을 중지했습니다.'); return;
+        }
+        el('live-speaker-history').hidden=false; if (el('live-speaker-history').open) loadSpeakerHistory();
+        firstVisibleId=null; followsLatest=true;
+        if (lastShared) { render(currentRows()); report(sharedStatus(lastShared)); } else { render([]); report('공유 자막을 확인하는 중입니다.'); }
+        if (which === 'tab') openBroadcast();
+      }});
     } catch (error) {
+      release?.();
       if (session !== generation) return;
-      mode=''; el('live-speaker-history').hidden = false; if (el('live-speaker-history').open) loadSpeakerHistory(); controls(false); report(error.message || '개인 음성 인식을 시작하지 못했습니다.');
-      if (lastShared) render(lastShared.cues);
+      mode=''; el('live-speaker-history').hidden = independent; if (el('live-speaker-history').open) loadSpeakerHistory(); controls(false); report(error.message || '개인 음성 인식을 시작하지 못했습니다.');
+      if (!independent) { firstVisibleId=null; followsLatest=true; render(currentRows()); }
       if (which === 'tab') openBroadcast();
     }
   }
   el('player-captions').onclick = () => start('player');
   el('capture-start').onclick = () => start('tab');
-  el('capture-stop').onclick = () => { window.CouncilTabCapture.stop(); };
+  el('live-local-start').onclick = () => { manuallyStopped=false; autoAttempted=true; return start('player'); };
+  el('capture-stop').onclick = () => { if (independent) manuallyStopped=true; window.CouncilTabCapture.stop(); };
   function saveCues(cues, personal, textOnly = false) {
     if (!cues.length) return;
-    const segments = cues.map(cue => ({id:cue.id,start:cue.start,end:cue.end,speaker:speakerLabel(cue),text:[cue.observedAt ? `수집 시각: ${new Date(cue.observedAt).toLocaleString('ko-KR', {timeZone:'Asia/Seoul'})}` : '', safeText(cue), !rejected(cue) && safeText(cue) !== String((cue.flags?.includes('segment_review') && cue.rawText) || cue.text || '') ? '문맥 교정됨' : '', !rejected(cue) && (cue.rawText || cue.text) && ((cue.rawText && cue.rawText !== cue.text) || safeText(cue) !== String(cue.text || '')) ? `인식 원문: ${cue.rawText || cue.text}` : '', reviewFlags(cue).length ? `검토 필요: ${reviewFlags(cue).join(', ')}` : ''].filter(Boolean).join('\n'),status:rejected(cue) ? '인식 오류 · 재확인 필요' : 'AI 전사 · 미검토'}));
-    const doc={title:`${meeting.title} ${meeting.label}`,date:meeting.scheduledAt?.slice(0,10) || '',body:`성남시의회 ${meeting.title}`,sourceUrl:source,coverage:personal ? '이 브라우저에서 수집한 자동 자막.' : '저장 시 표시된 공유 자동 자막.',segments};
+    const segments = cues.map(cue => {
+      const reviewed = personal ? null : window.CouncilLiveMinutes?.reviewedCue?.(meeting.id,cue,safeText);
+      return {id:cue.id,start:cue.start,end:cue.end,observedAt:cue.observedAt,speaker:speakerLabel(cue),
+        text:reviewed?.text ?? safeText(cue),confirmedSpeaker:reviewed?.confirmedSpeaker};
+    });
+    const doc={title:`${meeting.title} ${meeting.label}`,date:meeting.scheduledAt?.slice(0,10) || '',body:`성남시의회 ${meeting.title}`,sourceUrl:source,coverage:personal ? '이 브라우저에서 수집한 자동 자막.' : '저장 시 표시된 공유 자동 자막.',timeBasis:'observedAt',segments};
     const blob = textOnly ? new Blob([CouncilExports.minutesText(doc)], {type:'text/plain;charset=utf-8'}) : CouncilExports.minutesHwpx(doc);
     const url=URL.createObjectURL(blob), a=document.createElement('a');
     a.href=url; a.download=`${meeting.title}_${meeting.label}_자막초안.${textOnly ? "txt" : "hwpx"}`; a.click(); setTimeout(()=>URL.revokeObjectURL(url),3000);
   }
-  el('live-save').onclick = () => saveCues(mode ? localCues : (lastShared?.cues || []), !!mode);
+  el('live-save').onclick = () => saveCues(currentRows(), !!mode || independent);
   el('local-save').onclick = () => saveCues(localCues, true);
   el('local-save-txt').onclick = () => saveCues(localCues, true, true);
   video.muted=true;
@@ -621,6 +819,7 @@
     if (visible === liveVisible) return;
     liveVisible = visible;
     if (visible) { if (!mode && meeting) openBroadcast(); return; }
+    if (independent) autoAttempted=false;
     if (mode) window.CouncilTabCapture?.stop();
     stopPlayer(); clearTimeout(scheduleTimer);
     video.pause();
@@ -628,59 +827,118 @@
     const inline = el('live-inline-frame');
     if (inline && !inline.hidden) { inline.removeAttribute('src'); inline.hidden = true; }
   });
-  report('공유 자막을 확인하는 중입니다.');
+  report(preview ? '방송 일정을 확인하고 있습니다.' : '공유 자막을 확인하는 중입니다.');
+  function syncCommitteeSelection() {
+    for (const card of el('live-committee-list')?.querySelectorAll('[data-meeting]') || []) {
+      if (card.dataset.meeting === meetingId) card.setAttribute('aria-current', 'true');
+      else card.removeAttribute('aria-current');
+    }
+  }
+  function renderCommitteeShelf(today) {
+    const shelf = el('live-committee-shelf'), list = el('live-committee-list');
+    if (!shelf || !list) return;
+    shelf.hidden = !today.length;
+    const signature = JSON.stringify(today.map(item => [item.id, item.title, item.label, stillFor(item)]));
+    if (signature === shelfItems) return;
+    shelfItems = signature;
+    list.replaceChildren();
+    for (const item of today) {
+      const tile = document.createElement('li'), button = document.createElement('button');
+      const still = document.createElement('span'), name = document.createElement('strong');
+      const id = String(item.id);
+      button.type = 'button'; button.dataset.meeting = id;
+      still.className = 'live-committee-still'; still.dataset.still = stillFor(item);
+      if (still.dataset.still) {
+        const label = document.createElement('span');
+        label.className = 'live-still-label'; label.textContent = '지난 회의 영상'; still.append(label);
+      }
+      name.textContent = item.title;
+      button.append(still, name);
+      if (item.label) {
+        const subtitle = document.createElement('span');
+        subtitle.className = 'live-committee-subtitle'; subtitle.textContent = item.label; button.append(subtitle);
+      }
+      button.addEventListener('click', () => {
+        if (id !== meetingId) { linkedHistorical = false; selectMeeting(id); }
+        el('live-title').focus();
+      });
+      tile.append(button); list.append(tile);
+    }
+    syncCommitteeSelection();
+  }
   function selectMeeting(id, updateUrl = true) {
     const chosen = meetings.find(item => String(item.id) === String(id)) || defaultMeeting;
     if (!chosen) return;
+    const keepLocal=independent && String(chosen.id)===meetingId;
     ++selection; ++generation; ++historyGeneration; clearTimeout(pollTimer); clearTimeout(scheduleTimer);
     if (mode) { mode = ''; window.CouncilTabCapture?.stop(); controls(false); }
+    localClaim?.release?.(); localClaim=null; autoAttempted=false;
+    if (String(chosen.id)!==meetingId) manuallyStopped=false;
     stopPlayer(); video.pause(); video.srcObject = null; video.removeAttribute('src'); video.load(); video.muted = true;
-    frame.hidden = false; frame.querySelector('p').textContent = '공유 자막을 확인하는 중입니다.';
+    showPoster('방송 영상을 연결하고 있습니다.');
+    el('live-note').textContent = '';
     meeting = chosen; meetingId = String(chosen.id);
+    if (frame.dataset) frame.dataset.still = stillFor(chosen);
     const identified = /^[1-9]\d{0,7}$/.test(meetingId);
     source = chosen.allExternal ? (chosen.externalBroadcastUrl || chosen.officialPage || '') : (chosen.officialPage || chosen.source || chosen.broadcastUrl || chosen.externalBroadcastUrl || ''); playlist = chosen.playlist;
     sharedHold=null;selectedReport=null;reportDrafts.clear();resetSharedHistory();
-    el('live-minutes').hidden = true; window.CouncilLiveMinutes.select(identified ? chosen : null);
-    el('player-captions').disabled = false; el('capture-start').disabled = false; el('minutes-open').disabled = !identified;
-    el('live-inline-frame').hidden = true; el('live-inline-frame').removeAttribute('src');
-    lastShared = null; localCues = []; el('live-speaker-history').hidden = !identified; el('live-speaker-history-list').replaceChildren(); el('live-speaker-history-status').textContent = ''; el('local-save').disabled = true; el('local-save-txt').disabled = true; render([]);
     const linkUrl = new URL(location.href);
     if (linkUrl.searchParams.has('live') && String(linkUrl.searchParams.get('live')) !== meetingId) { linkUrl.searchParams.delete('live'); linkUrl.searchParams.delete('cue'); linkUrl.searchParams.delete('speaker'); history.replaceState(null, '', linkUrl); }
     if (updateUrl) { linkUrl.searchParams.set('live', meetingId); history.replaceState(null, '', linkUrl); }
     const panel = el('live-speaker-history');
     const linked = linkUrl.searchParams.has('cue') || linkUrl.searchParams.get('speaker') === 'recent';
+    independent=preview && !linked && !linkedHistorical && chosen.provider==='hls' && !!playlist;
+    controls(false);
+    if (el('live-caption-guide')) el('live-caption-guide').textContent=independent ?
+      '이 브라우저에서 방송 음성을 인식합니다. 자막을 선택하면 오류를 제보할 수 있습니다.' : defaultGuide;
+    el('live-minutes').hidden = true; window.CouncilLiveMinutes.select(identified && !independent ? chosen : null);
+    el('player-captions').disabled = false; el('capture-start').disabled = false;
+    el('minutes-open').hidden = independent; el('minutes-open').disabled = !identified || independent;
+    el('live-inline-frame').hidden = true; el('live-inline-frame').removeAttribute('src');
+    if (!keepLocal || !independent) { localCues=[]; localTimeOrigin=null; }
+    lastShared = null; panel.hidden = !identified || independent;
+    el('live-speaker-history-list').replaceChildren(); el('live-speaker-history-status').textContent = '';
+    el('local-save').disabled = el('local-save-txt').disabled = !localCues.length; render(localCues);
     historyScrollPending = linked;
     if (identified && linked && !panel.open) panel.open = true;
     else if (identified && panel.open) loadSpeakerHistory();
     el('live-meeting-select').value = meetingId;
+    syncCommitteeSelection();
     el('live-title').textContent = [chosen.title, chosen.label].filter(Boolean).join(' ');
     const when = chosen.scheduledAt ? new Intl.DateTimeFormat('ko-KR', {timeZone:'Asia/Seoul',month:'numeric',day:'numeric',weekday:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(chosen.scheduledAt)) : '';
-    el('live-meeting-date').textContent = [when, ...(chosen.agenda || [])].filter(Boolean).join(' · ');
+    el('live-meeting-date').textContent = when;
+    if (el('live-agenda')) el('live-agenda').textContent = (chosen.agenda || []).filter(Boolean).join(' · ');
     el('live-source').href = source; el('live-source').hidden = !source;
     el('live-source').textContent = (chosen.provider === 'youtube' || chosen.allExternal) ? '유튜브에서 보기 ↗' : '공식 중계 보기 ↗';
     el('live-official').href = chosen.externalBroadcastUrl || '';
     el('live-official').hidden = !chosen.externalBroadcastUrl || chosen.externalBroadcastUrl === source;
     el('live-official').textContent = '외청 유튜브 보기 ↗';
-    report(identified ? '공유 자막을 확인하는 중입니다.' : '회의 식별자 확인 전입니다. 공식 일정을 확인하세요.'); openBroadcast(); if (identified) poll(selection);
+    report(independent ? (manuallyStopped ? '이 방송의 자체 자막을 중지했습니다.' : '영상이 재생되면 브라우저에서 자막을 자동으로 시작합니다.') :
+      identified ? '공유 자막을 확인하는 중입니다.' : '회의 식별자 확인 전입니다. 공식 일정을 확인하세요.');
+    openBroadcast(); if (identified && !independent) poll(selection);
   }
   el('live-meeting-select').addEventListener('change', event => { if (String(event.target.value) !== meetingId) linkedHistorical = false; selectMeeting(event.target.value); });
   function clearMeeting(message) {
     ++selection; ++generation; ++historyGeneration; clearTimeout(pollTimer); clearTimeout(scheduleTimer);
     if (mode) { mode = ''; window.CouncilTabCapture?.stop(); controls(false); }
+    localClaim?.release?.(); localClaim=null; independent=false; autoAttempted=false; manuallyStopped=false;
+    controls(false); el('minutes-open').hidden=false; if (el('live-caption-guide')) el('live-caption-guide').textContent=defaultGuide;
     sharedHold=null; selectedReport=null; reportDrafts.clear(); resetSharedHistory();
     stopPlayer(); video.pause(); video.srcObject = null; video.removeAttribute('src'); video.load();
     const inline = el('live-inline-frame'); inline.hidden = true; inline.removeAttribute('src');
-    meeting = null; meetingId = ''; source = ''; playlist = ''; lastShared = null; localCues = [];
+    meeting = null; meetingId = ''; source = ''; playlist = ''; lastShared = null; localCues = []; localTimeOrigin=null;
     el('live-minutes').hidden = true; window.CouncilLiveMinutes.select(null);
     render([]); el('live-save').disabled = true; el('local-save').disabled = true; el('local-save-txt').disabled = true;
     el('live-speaker-history-list').replaceChildren(); el('live-speaker-history-status').textContent = '';
     el('live-speaker-history').hidden = true;
-    frame.hidden = false; frame.querySelector('p').textContent = message;
+    if (frame.dataset) frame.dataset.still = '5555';
+    showPoster(message);
     el('live-title').textContent = '생중계'; el('live-meeting-date').textContent = '';
+    if (el('live-agenda')) el('live-agenda').textContent = '';
     el('live-source').hidden = true; el('live-official').hidden = true; el('live-note').textContent = '';
     el('player-captions').disabled = true; el('capture-start').disabled = true; el('minutes-open').disabled = true;
     el('live-source').removeAttribute('href'); el('live-official').removeAttribute('href');
-    el('live-status').textContent = message; report(message);
+    broadcastState('waiting', message); report(message);
   }
   async function refreshSchedule(initial = false) {
     if (scheduleLoading) return;
@@ -694,6 +952,7 @@
       const valid = data.meetings.filter(item => item && (/^[1-9]\d{0,7}$/.test(String(item.id)) || new RegExp('^schedule-' + data.date + '-[1-9]\\d*$').test(String(item.id))) && typeof item.title === 'string' && item.title.trim());
       const counts = new Map(); for (const item of valid) counts.set(String(item.id), (counts.get(String(item.id)) || 0) + 1);
       let next = valid.filter(item => counts.get(String(item.id)) === 1);
+      const today = next;
       let requested = initial ? new URL(location.href).searchParams.get('live') : null;
       let replaceAutoLink = false;
       const link = new URL(location.href);
@@ -716,6 +975,7 @@
       const old = meeting && JSON.stringify(meeting);
       if (!sameDay && !initial) linkedHistorical = false;
       meetings = next;
+      renderCommitteeShelf(today);
       const now = Date.now();
       const rank = item => { const start=Date.parse(item.scheduledAt), end=Date.parse(item.endsAt); return Number.isFinite(start) && start > now ? 1 : (Number.isFinite(end) && end < now ? 2 : 0); };
       defaultMeeting = [...meetings].sort((a,b) => rank(a)-rank(b) ||
@@ -745,6 +1005,7 @@
       if (ticket !== scheduleGeneration) return;
       if (scheduleDate === councilDate.format(new Date())) { el('live-schedule-status').textContent = '일정 갱신에 실패해 마지막으로 확인한 오늘 일정을 표시합니다.'; return; }
       meetings = []; el('live-meeting-select').replaceChildren(); el('live-meeting-select').disabled = true;
+      renderCommitteeShelf([]);
       el('live-session-title').textContent = ''; el('live-today').hidden = true; clearMeeting('회의 일정을 불러오지 못했습니다. 잠시 후 다시 확인합니다.');
     } finally {
       scheduleLoading = false; clearTimeout(refreshTimer);

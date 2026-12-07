@@ -1,0 +1,343 @@
+{
+  "version": 1,
+  "metadata": {
+    "crossOriginIsolated": true,
+    "hardwareConcurrency": 12,
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "workerSha256": "cc12bc392eaacb09f61b82eadfe26feeca03f3a7a83c3dc09b3ad691623e23b3",
+    "hints": "경제환경위원회",
+    "model": "Xenova/whisper-small",
+    "quality": "shared-grade",
+    "measuredOn": "2026-11-26",
+    "modelRevision": "2d67713f236afa48a18992566e7647f6ca848e13",
+    "transformersVersion": "2.17.2",
+    "wasmThreads": 3,
+    "correctionSha256AtHoldout": "21328f23e78906cba34febe9c46b2e2dd7657b011844811a96fc3b8caa7dd7e3",
+    "speechClipSeconds": [
+      5,
+      20
+    ],
+    "followupSelection": {
+      "vod": 5443,
+      "intervals": [
+        [
+          3107,
+          3119
+        ],
+        [
+          3119,
+          3136
+        ]
+      ],
+      "reason": "공식 자원순환과 안건 진입부터 같은 직위의 호명과 자기소개를 포함하는 별도 회의 문맥. 자동 규칙 고정 뒤, 해당 음성 인식 결과 확인 전 범위 지정."
+    },
+    "nativeCrossCheck": {
+      "id": "audit-open",
+      "decoder": "faster-whisper 1.2.1, Small int8 CPU 2 threads, Korean, beam 2, temperature 0, VAD off. No prompt or previous text.",
+      "note": "같은 PCM에 대한 별도 엔진 결과. 브라우저 점수에 합산하지 않음. 세그먼트 끝은 모델 추정치.",
+      "segments": [
+        {
+          "start": 15256.0,
+          "end": 15261.6,
+          "text": "6. 산업진흥원에 대한 2021년 행정사무 감사를 실시하겠습니다."
+        },
+        {
+          "start": 15261.6,
+          "end": 15264.38,
+          "text": "감사 시작에 앞서 증인선서를 하도록 하겠습니다."
+        },
+        {
+          "start": 15264.38,
+          "end": 15268.1,
+          "text": "증인선선지방자주표 제49조 성남시기의 행정사무"
+        }
+      ]
+    }
+  },
+  "meetings": {
+    "5192": {
+      "title": "제307회 경제환경위원회 행정사무감사 제2일차",
+      "date": "2025-11-26",
+      "video": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5192",
+      "minutes": "https://www.sncouncil.go.kr/record/recordView.do?key=f85657d3a58080ba8ac4eb432fe3d5d64081dbf308a4599eccabeab59fcc2369aa63bacfa0ccc333",
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0004/20251224170029240.mp4/playlist.m3u8",
+      "localWav": "evaluation-20261125/phrases-5192-15256.wav",
+      "wavStart": 15256,
+      "wavDuration": 32,
+      "wavSha256": "212a7b7e6d833aafc0bbfeaab305154a7bc973532894e657a9b03c0233bedb05"
+    },
+    "5483": {
+      "title": "제313회 경제환경위원회 제1차",
+      "date": "2026-10-07",
+      "video": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5483",
+      "minutes": "https://www.sncouncil.go.kr/record/recordView.do?key=f029c2f06f8a836d3121716a4cb595e6f99b963a31140fc177deaf26e61e66d8ebf3cfcf39b7662b&memberName=%EC%A0%95%EC%97%B0%ED%99%94",
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0004/20261008191019999.mp4/playlist.m3u8",
+      "localWav": "econ5483_1200.wav",
+      "wavStart": 1200,
+      "wavDuration": 120,
+      "wavSha256": "bff00f6ecfdbea7d777f8dc1b9614c2d69fa49ce881ee09f9590142f49fc01ec"
+    },
+    "5443": {
+      "title": "제312회 경제환경위원회 제3차",
+      "date": "2026-09-01",
+      "video": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5443",
+      "minutes": "https://www.sncouncil.go.kr/record/recordView.do?key=e40a5dd014e294452348576954ac8a1932399d7b93bb787a682b729d4cbc6c8e2f852479e08ae01d",
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0004/20260905155914229.mp4/playlist.m3u8",
+      "localWav": "evaluation-20261125/phrases-5443-10327.wav",
+      "wavStart": 10327,
+      "wavDuration": 32,
+      "wavSha256": "8e2f3e32b338d3ad9870b41c4f60595952dd074cee239c83f83dbf66362f1eca"
+    }
+  },
+  "clips": [
+    {
+      "id": "audit-open",
+      "vod": 5192,
+      "start": 15256,
+      "end": 15268,
+      "pcmSha256": "4ff09f4609691b55bfb037e90dcc09b35ffc310d00559e38d6cd7de6e0027bf6",
+      "raw": "산업진흥원회에 대한 2021년 행정사무감사를 실시하겠습니다.",
+      "rejected": false,
+      "decodeSeconds": 16.17,
+      "split": "development",
+      "reference": "이어서 산업진흥원에 대한 2025년도 행정사무감사를 실시하겠습니다.",
+      "terms": [
+        {
+          "term": "산업진흥원",
+          "pattern": "(?<![\\p{L}\\p{N}])산업\\s*진흥원\\s*에\\s*대한"
+        }
+      ],
+      "preserve": true,
+      "note": "기관명·조사 재검토 대상으로 남기며 연도는 바꾸지 않음",
+      "pcmRms": 0.07279
+    },
+    {
+      "id": "audit-next",
+      "vod": 5192,
+      "start": 15268,
+      "end": 15285,
+      "pcmSha256": "0e10f51d54d5a33a4dc4f70183008a267c6d72e7af2f705ed068230471829d96",
+      "raw": "행정사무감사회 조사에 관한 졸의 제12월 규정에 와요. 지방자티장, 재양 또는 관계공모이나 그 사회에 관계되는 자를 수석시켜 증인으로서 선사한 후 증언하게 되거나 참고인으로 의견 진술을 할 수 있다는 규정에 따라 선사하는 것으로서 행정사무감사",
+      "rejected": false,
+      "decodeSeconds": 21.86,
+      "split": "control",
+      "reference": "성남시의회 행정사무감사 및 조사에 관한 조례 제12조",
+      "terms": [],
+      "preserve": true,
+      "note": "감사 선서 근거에 관한 발언. 평가 대상 명칭이 없는 음성 대조",
+      "pcmRms": 0.0609
+    },
+    {
+      "id": "recycle-call",
+      "vod": 5483,
+      "start": 1264.5,
+      "end": 1274.5,
+      "pcmSha256": "09d19f422bf645724c2bc3bad0e2ae3112e3806804c37e6e1f92d9c922a142de",
+      "raw": "다음은 장미-라 자원수란과장님 나오셔서 집행부 의견을 말씀해 주시기 바랍니다.",
+      "rejected": false,
+      "decodeSeconds": 7.28,
+      "split": "development",
+      "reference": "장미라 자원순환과장님 나오셔서",
+      "terms": [
+        {
+          "term": "자원순환과",
+          "pattern": "자원\\s*순환\\s*과\\s*장님"
+        }
+      ],
+      "preserve": false,
+      "note": "위원장의 집행부 발언 요청",
+      "pcmRms": 0.05975
+    },
+    {
+      "id": "recycle-intro",
+      "vod": 5483,
+      "start": 1274.5,
+      "end": 1279.5,
+      "pcmSha256": "482c9bdd12cbe53787e9e5de5451bcf064314bceaeb720dd35676dcd8addbaab",
+      "raw": "안녕하십니까. 자원수란과장 장미-라입니다.",
+      "rejected": false,
+      "decodeSeconds": 5.3,
+      "split": "development",
+      "reference": "안녕하십니까? 자원순환과장 장미라입니다.",
+      "terms": [
+        {
+          "term": "자원순환과",
+          "pattern": "자원\\s*순환\\s*과\\s*장"
+        }
+      ],
+      "preserve": false,
+      "note": "과장 자기소개. 인명 표기는 점수에서 제외",
+      "pcmRms": 0.06903
+    },
+    {
+      "id": "recycle-team",
+      "vod": 5483,
+      "start": 1279.5,
+      "end": 1299.5,
+      "pcmSha256": "74dfdf64c98a63cb05e9a3fedb7cd6e2b841691d928f62310a397f5b14761511",
+      "raw": "연일 계속되는 의정활동에 노고가 많으신 안강환 위원장님을 비롯한 여러 위원님들께 깊은 감사의 말씀을 드립니다. 보고에 앞서 자원순환과 소관팀장을 소개해드리겠습니다. 김정아, 자원행정팀장입니다. 이상으로 팀장 소개를 마치고 백진영,",
+      "rejected": false,
+      "decodeSeconds": 17.44,
+      "split": "development",
+      "reference": "자원순환과 소관 팀장을 소개해 드리겠습니다.",
+      "terms": [
+        {
+          "term": "자원순환과",
+          "pattern": "자원\\s*순환\\s*과\\s*소관"
+        }
+      ],
+      "preserve": true,
+      "note": "같은 부서 정인식 보존 대조",
+      "pcmRms": 0.08378
+    },
+    {
+      "id": "review-open",
+      "vod": 5443,
+      "start": 10327,
+      "end": 10339,
+      "pcmSha256": "14e8dc6fbad3e541a65afa0995009c1fc3ed822100e595fc0eaf4b38ac09271b",
+      "raw": "다음은 성남산업진흥원소관 2026년도 행정사무처리상황정직권을 상정합니다.",
+      "rejected": false,
+      "decodeSeconds": 5.95,
+      "split": "holdout",
+      "reference": "다음은 성남산업진흥원 소관",
+      "terms": [
+        {
+          "term": "성남산업진흥원",
+          "pattern": "성남\\s*산업\\s*진흥원\\s*소관"
+        }
+      ],
+      "preserve": true,
+      "note": "별도 회의의 위원장 발언 중 이미 정인식된 기관명 보존",
+      "pcmRms": 0.07507
+    },
+    {
+      "id": "review-next",
+      "vod": 5443,
+      "start": 10339,
+      "end": 10356,
+      "pcmSha256": "02c085a8e1c061d592722c4188b2411e1591e6c0be2e190be556ac74b7dfc0a1",
+      "raw": "이주연 원장님 나오셔서 총괄 설명해 주시기 바랍니다. 안녕하십니까. 성남산 지룡화원장 이 주연입니다.",
+      "rejected": false,
+      "decodeSeconds": 18.44,
+      "split": "holdout",
+      "reference": "안녕하십니까? 성남산업진흥원 원장 이주연입니다.",
+      "terms": [
+        {
+          "term": "성남산업진흥원",
+          "pattern": "성남\\s*산업\\s*진흥원\\s*원장"
+        }
+      ],
+      "preserve": true,
+      "note": "별도 회의의 자기소개. 큰 음절 손실로 자동 교정 없이 원문 보존",
+      "pcmRms": 0.04957
+    },
+    {
+      "id": "recycle-holdout-open",
+      "vod": 5443,
+      "start": 3107,
+      "end": 3119,
+      "pcmSha256": "4bd491b6fdb8de2271a2064c9c84b3209431063e26c9f9a8dd17e867a1aeb6d6",
+      "raw": "자원순환과 소간 2026년도 제3의 추가경정예산안 및 2026년도 행정사무처리상황청치권을 일괄상정합니다.",
+      "rejected": false,
+      "decodeSeconds": 7.0,
+      "split": "followup",
+      "reference": "다음은 자원순환과 소관",
+      "recording": {
+        "localWav": "evaluation-20261125/phrases-5443-3107.wav",
+        "wavStart": 3107,
+        "wavDuration": 29,
+        "wavSha256": "6e878f8e22b979d06afc7cd4ae31a7d8b74d886956d0f2c5b6e2719db1cf87dd"
+      },
+      "terms": [
+        {
+          "term": "자원순환과",
+          "pattern": "(?<![\\p{L}\\p{N}])자원\\s*순환\\s*과(?=\\s|$)"
+        }
+      ],
+      "note": "고정 구간의 첫 과명. ‘소간’은 부서명 점수 밖으로 그대로 둠.",
+      "batch": "followup",
+      "preserve": true,
+      "pcmRms": 0.08609
+    },
+    {
+      "id": "recycle-holdout-next",
+      "vod": 5443,
+      "start": 3119,
+      "end": 3136,
+      "pcmSha256": "f18307b2400ba4629ef2fce84bccffb6b72598d6e6dfb0ac5f3b642a79c80fb9",
+      "raw": "장미라, 자원순환과장님 나오셔서 일괄 세부 설명해 주시기 바랍니다.",
+      "rejected": false,
+      "decodeSeconds": 19.23,
+      "split": "followup",
+      "reference": "장미라 자원순환과장님 나오셔서",
+      "recording": {
+        "localWav": "evaluation-20261125/phrases-5443-3107.wav",
+        "wavStart": 3107,
+        "wavDuration": 29,
+        "wavSha256": "6e878f8e22b979d06afc7cd4ae31a7d8b74d886956d0f2c5b6e2719db1cf87dd"
+      },
+      "terms": [
+        {
+          "term": "자원순환과",
+          "pattern": "자원\\s*순환\\s*과\\s*장님"
+        }
+      ],
+      "note": "고정 구간의 직위 호명. 과장의 자기소개는 이 범위에서 확인되지 않아 채점하지 않음.",
+      "batch": "followup",
+      "preserve": true,
+      "pcmRms": 0.05439
+    },
+    {
+      "id": "other-robot-industry",
+      "vod": 5192,
+      "start": 14317,
+      "end": 14330,
+      "pcmSha256": "1f7031243a1a0b10e31c1db0ea5db5e6802b9eb45d0baac97b17c74352975ab3",
+      "raw": "공산을 공무사업, 한국 로봇 산업진흥원으로부터 공무사업에 선정이 되어서 추진한 게 있는데, 저희 관계의 4개 소에",
+      "rejected": false,
+      "decodeSeconds": 6.62,
+      "split": "control",
+      "reference": "한국로봇산업진흥원으로부터 저희가 공모사업에 선정이 돼 가지고",
+      "recording": {
+        "localWav": "evaluation-20261125/phrases-5192-14230.wav",
+        "wavStart": 14230,
+        "wavDuration": 180,
+        "wavSha256": "49e54d9ed8eb73168b75bf27f24ab46afdce30d958e1e704a4bb18f946aa14c2"
+      },
+      "minutes": "https://www.sncouncil.go.kr/record/recordView.do?key=154da6abb86c98bc19e80675735d0a361ab6553c32665780cee405f86ed54a41ce719a57d1dd566d&memberName=%EC%A1%B0%EC%A0%95%EC%8B%9D",
+      "terms": [
+        {
+          "term": "한국로봇산업진흥원",
+          "pattern": "한국\\s*로봇\\s*산업\\s*진흥원\\s*으로부터"
+        }
+      ],
+      "note": "5192 스마트도시과 안건 내 다른 기관명 보존 대조. 20초 native 출력으로 위치를 찾았고 해당 출력은 점수에서 제외.",
+      "batch": "followup",
+      "preserve": true,
+      "pcmRms": 0.14281
+    }
+  ],
+  "synthetic": [
+    {
+      "id": "user-reported-variant",
+      "split": "synthetic",
+      "raw": "이어서 산업 진웅원에 대한 2025년도 행정사무감사를 실시하겠습니다.",
+      "expectedAfter": "이어서 산업진흥원에 대한 2025년도 행정사무감사를 실시하겠습니다.",
+      "terms": [
+        {
+          "term": "산업진흥원",
+          "pattern": "(?<![\\p{L}\\p{N}])산업\\s*진흥원\\s*에\\s*대한"
+        }
+      ],
+      "note": "사용자 제보 오인식을 공식 개발 회의록의 짧은 문장에 대입한 합성 사례"
+    },
+    {
+      "id": "similar-other-institution-reported-variant",
+      "split": "synthetic",
+      "raw": "한국로봇산업진웅원에 대한 행정사무감사를 실시하겠습니다.",
+      "preserve": true,
+      "note": "다른 기관에 해당 철자 조합이 나타나는 합성 대조"
+    }
+  ]
+}

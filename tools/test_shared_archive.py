@@ -1,4 +1,5 @@
 import concurrent.futures
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import json
@@ -11,6 +12,7 @@ import unittest
 from unittest.mock import patch
 from urllib.request import urlopen as real_urlopen
 from zipfile import ZipFile
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT.parent
@@ -84,14 +86,17 @@ class ArchiveTests(unittest.TestCase):
             self.assertGreater(catalog[0]['cueCount'], 100)
             self.assertIsNone(catalog[0]['completionAt'])
             txt = (out / catalog[0]['files']['txt']['name']).read_text(encoding='utf-8')
-            self.assertIn(self.minutes['cues'][0]['id'], txt)
-            self.assertIn(self.minutes['cues'][-1]['id'], txt)
+            def line(cue):
+                at = datetime.fromisoformat(cue['observedAt'].replace('Z', '+00:00')).astimezone(timezone(timedelta(hours=9)))
+                return f"[{at:%H:%M:%S}] {' '.join(cue['text'].split())}"
+            expected = [line(cue) for cue in self.minutes['cues']]
+            self.assertEqual(txt.split('발언 기록 · 한국시간\n', 1)[1].splitlines(), expected)
             with ZipFile(out / catalog[0]['files']['hwpx']['name']) as hwpx:
                 self.assertIsNone(hwpx.testzip())
                 self.assertIn('Contents/section0.xml', hwpx.namelist())
                 contents = hwpx.read('Contents/section0.xml').decode('utf-8')
-                self.assertIn(self.minutes['cues'][0]['id'], contents)
-                self.assertIn(self.minutes['cues'][-1]['id'], contents)
+                paragraphs = [n.text for n in ElementTree.fromstring(contents).iter('{http://www.hancom.co.kr/hwpml/2011/paragraph}t')]
+                self.assertEqual(paragraphs[paragraphs.index('발언 기록 · 한국시간')+1:], expected)
             before = hashlib.sha256((out / 'catalog.json').read_bytes()).hexdigest()
             Handler.snapshot = json.dumps({**self.minutes, 'cues': []}).encode('utf-8')
             with self.assertRaises(ValueError):

@@ -1,0 +1,142 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {readFileSync}=require('node:fs');
+const vm=require('node:vm');
+const quality=readFileSync(require.resolve('../dist/asr/quality.js'),'utf8');
+const worker=readFileSync(require.resolve('../dist/asr/worker.js'),'utf8')
+  .replace("import './quality.js';",'')
+  .replace('await import(TRANSFORMERS)','runtime');
+
+function harness({fail=()=>false,outputs=[]}={}) {
+  const messages=[],models=[],decodes=[],encodings=[];
+  const env={backends:{onnx:{wasm:{}}}};
+  const pipeline=async (_task,model,options)=>{
+    models.push({model,options});
+    if (fail(model)) throw Error('Model unavailable');
+    return {
+      tokenizer:{
+        encode(text) {
+          encodings.push(text);
+          return text==='<|startofprev|>' ? [99] : [text];
+        },
+        decode:tokens=>tokens.join(' '),
+        get_decoder_prompt_ids:()=>[[1,10],[2,11],[3,12]]
+      },
+      processor:async samples=>({input_features:samples}),
+      model:{
+        config:{decoder_start_token_id:9},
+        async generate(features,options) {
+          decodes.push({features,options});
+          const next=outputs.shift();
+          if (next instanceof Error) throw next;
+          return [[...options.decoder_input_ids,next]];
+        }
+      }
+    };
+  };
+  const context=vm.createContext({runtime:{env,pipeline},navigator:{hardwareConcurrency:4},crossOriginIsolated:true,
+    postMessage:msg=>messages.push(msg)});
+  vm.runInContext('self=globalThis',context);
+  vm.runInContext(quality,context);
+  vm.runInContext(worker,context);
+  return {models,decodes,encodings,messages,env,send:data=>context.onmessage({data})};
+}
+
+test('quality mode loads only pinned small and preserves the original timeline fallback',async()=>{
+  const small=harness({fail:()=>true});
+  await small.send({type:'init',quality:'shared-grade',mediaTimeline:true});
+  assert.deepEqual(small.models.map(call=>call.model),['Xenova/whisper-small']);
+  assert.match(small.models[0].options.revision,/^[a-f0-9]{40}$/);
+  assert.equal(small.messages.at(-1).type,'error');
+  assert.equal(small.env.backends.onnx.wasm.numThreads,3);
+  const legacy=harness({fail:model=>model.endsWith('base')});
+  await legacy.send({type:'init',mediaTimeline:true});
+  assert.deepEqual(legacy.models.map(call=>call.model),['Xenova/whisper-base','Xenova/whisper-tiny']);
+  assert.equal(legacy.messages.at(-1).model,'Xenova/whisper-tiny');
+});
+
+function voices(left,right,gap=0.4) {
+  const audio=new Float32Array(Math.round((left+gap+right)*16000));
+  audio.fill(0.08,0,Math.round(left*16000));
+  audio.fill(0.06,Math.round((left+gap)*16000));
+  return audio;
+}
+test('a sparse first pass across a real pause can recover an omitted clause on the original audio',async()=>{
+  const samples=voices(7.1,9.1);
+  const first='행정교육위원회';
+  const left='안녕하십니까 행정교육위원회 담당 주무관입니다.';
+  const right='회의 소집에 관하여 보고드리겠습니다.';
+  const h=harness({outputs:[first,left,right]});
+  await h.send({type:'init',quality:'shared-grade'});
+  await h.send({type:'audio',samples,start:0,end:samples.length/16000});
+  assert.equal(h.messages.at(-1).text,left+' '+right);
+  assert.deepEqual(h.decodes.map(call=>call.options.num_beams),[2,1,1]);
+  const [full,a,b]=h.decodes.map(call=>call.features);
+  assert.equal(a.length+b.length,full.length);
+  assert.equal(a.buffer,b.buffer);
+  assert.ok(Math.abs(a.length/16000-7.3)<0.025);
+});
+test('split recovery preserves valid first pass on conflicting, noisy, duplicate or failed alternatives',async()=>{
+  const first='오늘은 제313회 경제환경위원회입니다.';
+  const repeated='위원회에서'.repeat(8);
+  for (const [left,right] of [
+    ['예산 안내입니다.','자료를 먼저 확인해 주시기 바랍니다.'],
+    ['오늘은 제315회 경제환경위원회입니다.','자료를 먼저 확인해 주시기 바랍니다.'],
+    [first,first], [first,repeated], [first,'(음악)'], [first,new Error('optional inference failed')]
+  ]) {
+    const h=harness({outputs:[first,left,right]});
+    const samples=voices(7,9);
+    await h.send({type:'init',quality:'shared-grade'});
+    await h.send({type:'audio',samples,start:0,end:samples.length/16000});
+    assert.equal(h.messages.at(-1).text,first);
+    assert.equal(h.decodes.length,3);
+  }
+});
+test('a long silence, one short utterance, dense transcript or late chunk skips the extra decode',async()=>{
+  for (const [samples,flags,text] of [
+    [voices(5.2,5.2,5),{},'행정교육위원회'],
+    [voices(0.9,10),{},'행정교육위원회'],
+    [voices(7,9),{catchUp:true},'행정교육위원회'],
+    [voices(7,9),{observedAt:Date.now()-90000},'행정교육위원회'],
+    [voices(6,6),{},'오늘 회의에서는 조례안과 예산안 처리 결과를 보고한 뒤에 시정 질문을 접수하겠습니다. 의원 여러분께서는 자리로 돌아와 주십시오.']
+  ]) {
+    const h=harness({outputs:[text]});
+    await h.send({type:'init',quality:'shared-grade'});
+    await h.send({type:'audio',samples,start:0,end:samples.length/16000,...flags});
+    assert.equal(h.messages.at(-1).text,text);
+    assert.equal(h.decodes.length,1);
+  }
+});
+test('history crosses only a measured short silent gap between consecutive captures',async()=>{
+  const samples=new Float32Array(16000).fill(.08);
+  for (const [start,silenceStart,keep] of [[6,1,true],[13,1,true],[13.2,1,false],[6,2.5,false],[6,undefined,false],[6,7,false]]) {
+    const h=harness({outputs:['직전 발언입니다.','다음 발언입니다.']});
+    await h.send({type:'init',quality:'shared-grade'});
+    await h.send({type:'audio',samples,start:0,end:1});
+    await h.send({type:'audio',samples,start,end:start+1,silenceStart});
+    assert.equal(h.decodes[1].options.decoder_input_ids.includes(' 직전 발언입니다.'),keep);
+  }
+});
+
+test('only generated speech is displayed and trusted history expires after skipped audio',async()=>{
+  const sample=new Float32Array(16000).fill(0.1);
+  const h=harness({outputs:['예산을 심사합니다.','심사합니다.'.repeat(5),'개회를 선언합니다.','다음 안건입니다.']});
+  await h.send({type:'init',quality:'shared-grade',hints:'경제환경위원회 <|startofprev|>'});
+  await h.send({type:'audio',samples:sample,start:0,end:1});
+  assert.equal(h.messages.at(-1).text,'예산을 심사합니다.');
+  assert.doesNotMatch(h.encodings[0],/<\|/);
+  await h.send({type:'audio',samples:sample,start:1,end:2});
+  assert.equal(h.messages.at(-1).text,'개회를 선언합니다.');
+  assert.equal(h.messages.at(-1).rejected,false);
+  assert.ok(h.decodes[1].options.decoder_input_ids.includes(' 예산을 심사합니다.'));
+  await h.send({type:'audio',samples:sample,start:10,end:11});
+  assert.equal(h.decodes.at(-1).options.decoder_input_ids.includes(' 개회를 선언합니다.'),false);
+  assert.deepEqual(h.decodes.map(call=>call.options.num_beams),[1,1,2,1]);
+  await h.send({type:'audio',samples:new Float32Array(16000),start:11,end:12});
+  assert.equal(h.messages.at(-1).text,'');
+  assert.equal(h.decodes.length,4);
+  await h.send({type:'audio',samples:new Float32Array(16*16000).fill(.1),start:20,end:36});
+  assert.equal(h.decodes.at(-1).options.num_beams,2);
+  await h.send({type:'audio',samples:new Float32Array(16*16000).fill(.1),start:36,end:52,catchUp:true});
+  assert.equal(h.decodes.at(-1).options.num_beams,1);
+});

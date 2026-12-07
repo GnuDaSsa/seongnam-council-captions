@@ -8,12 +8,15 @@ import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {resolveVod,resolveVodTranscript,withPriorVodRoster} from '../worker/vod.mjs';
 import {createSite} from '../worker/captions.mjs';
+import {createVodArchiveMirror} from '../worker/vod-archive-mirror.mjs';
 import speaker from '../dist/live-speaker.js';
 
 const {values}=parseArgs({options:{port:{type:'string',default:'4186'},captures:{type:'string'},
-  'asr-runtime':{type:'string'},'asr-model':{type:'string'},'installation-id':{type:'boolean'},help:{type:'boolean'}}});
+  'asr-runtime':{type:'string'},'asr-model':{type:'string'},'installation-id':{type:'boolean'},
+  'live-preview':{type:'boolean'},help:{type:'boolean'}}});
 if(values.help){
   console.log('node tools/serve_local.mjs [--port 4186] [--captures <minutes directory>] [--asr-runtime <WASM directory> --asr-model <ONNX directory>]');
+  console.log('node --use-system-ca tools/serve_local.mjs --live-preview --port 4190');
   process.exit(0);
 }
 const root=fileURLToPath(new URL('../dist/',import.meta.url));
@@ -63,8 +66,12 @@ if(roots['asr-runtime']){
   }
 }
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png',
-  '.json':'application/json; charset=utf-8','.txt':'text/plain; charset=utf-8','.wasm':'application/wasm','.onnx':'application/octet-stream'};
+  '.json':'application/json; charset=utf-8','.txt':'text/plain; charset=utf-8','.hwpx':'application/hwp+zip','.wasm':'application/wasm','.onnx':'application/octet-stream'};
 const baseHeaders={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
+if (values['live-preview']) {
+  baseHeaders['Cross-Origin-Opener-Policy']='same-origin';
+  baseHeaders['Cross-Origin-Embedder-Policy']='credentialless';
+}
 function send(res,code,message){
   res.writeHead(code,{...baseHeaders,'Content-Type':'text/plain; charset=utf-8'});
   res.end(message);
@@ -76,6 +83,19 @@ async function fileUnder(dir,relative){
   if(!diff || diff.startsWith('..'+path.sep) || diff==='..' || path.isAbsolute(diff)) return null;
   return file;
 }
+async function localArchiveBytes(relative, limit){
+  const file=await fileUnder(roots.dist,relative);
+  if(!file) return null;
+  const info=await stat(file);
+  return info.isFile() && info.size<=limit ? readFile(file) : null;
+}
+const vodArchiveMirror=createVodArchiveMirror({
+  readSeed:async()=>{
+    const bytes=await localArchiveBytes('data/vod-archive.json',2*1024*1024);
+    return bytes && JSON.parse(bytes.toString('utf8'));
+  },
+  readLocalFile:(name,limit)=>localArchiveBytes('data/vod-archive/'+name,limit),
+});
 async function serveFile(req,res,dir,name){
   const file=await fileUnder(dir,name);
   if(!file) return send(res,404,'File unavailable');
@@ -85,8 +105,10 @@ async function serveFile(req,res,dir,name){
   if(req.method==='HEAD') return res.end();
   createReadStream(file).on('error',()=>res.destroy()).pipe(res);
 }
-async function forward(req,res,upstream){
-  res.writeHead(upstream.status,{...Object.fromEntries(upstream.headers),...baseHeaders});
+async function forward(req,res,upstream,preserveCache=false){
+  const headers={...Object.fromEntries(upstream.headers),...baseHeaders};
+  if (preserveCache && upstream.headers.has('Cache-Control')) headers['Cache-Control']=upstream.headers.get('Cache-Control');
+  res.writeHead(upstream.status,headers);
   res.end(req.method==='HEAD'?undefined:Buffer.from(await upstream.arrayBuffer()));
 }
 const liveDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'});
@@ -210,12 +232,32 @@ function captureBucket() {
     },
   };
 }
+const previewModule=values['live-preview'] ? await import('./live_preview.mjs') : null;
+const livePreview=previewModule ? await previewModule.createLivePreview(root) : null;
 const server=http.createServer(async(req,res)=>{
   try{
     if(![host+':'+port,'localhost:'+port].includes(req.headers.host)) return send(res,400,'Invalid local host');
-    if(!['GET','HEAD'].includes(req.method)) return send(res,405,'This preview is read-only');
     const url=new URL(req.url,origin);
     if(url.origin!==origin) return send(res,400,'Invalid local URL');
+    if (url.pathname==='/api/vod/archive' || url.pathname.startsWith('/data/vod-archive/')) {
+      if (!['GET','HEAD'].includes(req.method))
+        return forward(req,res,new Response('Read only',{status:405,headers:{Allow:'GET, HEAD'}}));
+      return await forward(req,res,await vodArchiveMirror(new Request(url,{method:req.method})),true);
+    }
+    if(livePreview){
+      if (['GET','HEAD'].includes(req.method) && url.pathname.startsWith(previewModule.browserModelPrefix)) {
+        const relative=url.pathname.slice(previewModule.browserModelPrefix.length);
+        const name=await previewModule.cachedWeight(relative);
+        if(name) return await serveFile(req,res,previewModule.browserModelDirectory,name);
+        const upstream=previewModule.pinnedModelUrl(relative);
+        if (!upstream) return send(res,404,'Unknown model asset');
+        res.writeHead(302,{...baseHeaders,Location:upstream});
+        return res.end();
+      }
+      const result=await livePreview(req,url);
+      if(result) return await forward(req,res,result);
+    }
+    if(!['GET','HEAD'].includes(req.method)) return send(res,405,'This preview is read-only');
     const route=url.pathname;
     if ((route==='/' || route==='/index.html') && roots['asr-model'] && !url.searchParams.has('asr')) {
       url.searchParams.set('asr','hybrid');

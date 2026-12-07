@@ -105,4 +105,58 @@ const inquiryCue = {text:'관원질이가 늦어졌다는 거지 행정 절차�
   rawText:'관원질이가 늦어졌다는 거지 행정 절차가 지금 늦지는 않습니다.', flags:[]};
 assert.equal(format.initial(inquiryCue), '관원질의가 늦어졌다는 거지 행정 절차가 지금 늦지는 않습니다.');
 assert.equal(inquiryCue.rawText, '관원질이가 늦어졌다는 거지 행정 절차가 지금 늦지는 않습니다.');
-console.log('PASS: meeting-default correction, protected distinctions, ten captured cues, raw and staff edits');
+// VOD 5483, 1264.5 / 1274.5 / 1279.5s: native Small ASR versus the same meeting's minutes.
+const departmentCues = [
+  '다음은 장미라 자원수란과장님 나오셔서 집행구 의견을 말씀해 주시기 바랍니다.',
+  '안녕하십니까. 자원수란과장 장미라입니다.',
+  '안녕하십니까. 자원수란과장 장미-라입니다.',
+  '보고에 앞서 자원수란과 소관팀장을 소개해 드리겠습니다. 김정아 자원행정팀장입니다.'
+];
+for (const rawText of departmentCues) {
+  const expected = rawText.replace('자원수란과', '자원순환과');
+  assert.deepEqual(correction.correct(rawText), {text:expected, changed:true});
+  assert.deepEqual(correction.correct(expected), {text:expected, changed:false});
+  const cue = Object.freeze({text:rawText, rawText, flags:[]});
+  assert.equal(format.initial(cue), expected);
+  assert.equal(cue.rawText, rawText);
+}
+for (const text of [
+  '수란과 흰자를 따로 준비합니다.', '진웅 원장에게 말씀드립니다.',
+  '다음은 장미라 자원관리과장님 나오셔서 의견을 말씀해 주세요.',
+  '자원수란과장으로 확인하지 않았습니다.', '자원수란과에서 자료를 제출합니다.',
+  '비자원수란과장님 나오셔서 말씀해 주세요.', '‘자원수란과’라고 잘못 적었습니다.'
+]) assert.deepEqual(correction.correct(text), {text, changed:false});
+
+// The reported 진웅원 spelling is a user regression case; it was not replayed from ASR.
+for (const [rawText, expected] of [
+  ['성남산업 진웅원 예산 2억 원입니다.', '성남산업진흥원 예산 2억 원입니다.'],
+  ['성남 산업진웅원에서 담당자가 답변했습니다.', '성남산업진흥원에서 담당자가 답변했습니다.'],
+  ['이어서 산업 진웅원에 대한 2025년도 행정사무감사를 실시하겠습니다.', '이어서 산업진흥원에 대한 2025년도 행정사무감사를 실시하겠습니다.'],
+  ['다음은 산업진웅원 업무보고입니다.', '다음은 산업진흥원 업무보고입니다.'],
+  ['산업 진웅원에 대한 행정사무감사를 실시하지 않습니다.', '산업진흥원에 대한 행정사무감사를 실시하지 않습니다.']
+]) {
+  assert.deepEqual(correction.correct(rawText), {text:expected, changed:true});
+  assert.deepEqual(correction.correct(expected), {text:expected, changed:false});
+}
+for (const text of [
+  '산업 진웅원', '김진웅 원장은 산업 지원을 설명했습니다.', '산업 진웅 원장님에게 감사합니다.',
+  '경기 산업 진웅원에 대한 행정사무감사를 합니다.', '산업지원원 업무보고',
+  '성남산업 진웅원센터 업무보고', '성남산업 진웅원이라고 적으면 안 됩니다.',
+  '‘성남산업 진웅원’은 오타입니다.', '성남산업 진웅원 표기를 확인해 주세요.',
+  '게임산업진웅원 업무보고입니다.', '산업 진흥원 업무보고입니다.'
+]) assert.deepEqual(correction.correct(text), {text, changed:false});
+const {suggestions} = require('../dist/committee-terms.js');
+const industryMeeting = {id:'future', agenda:['성남산업진흥원']};
+assert.deepEqual(suggestions(industryMeeting,'산업 진웅원.').map(({heard,official}) => [heard,official]),
+  [['산업 진웅원','산업진흥원']]);
+assert.match(suggestions(industryMeeting,'산업 진웅원.')[0].source,/^https:\/\/www\.sncouncil\.go\.kr\/record\//u);
+assert.deepEqual(suggestions({id:'future',agenda:['용인산업진흥원']},'산업 진웅원.'),[]);
+assert.deepEqual(suggestions(industryMeeting,'“산업 진웅원”이라고 잘못 읽었습니다.'),[]);
+const auditOpening = '산업진흥원회에 대한 2021년 행정사무감사를 실시하겠습니다.';
+const auditVod = {id:'5192',officialPage:'https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5192'};
+assert.deepEqual(correction.correct(auditOpening),{text:auditOpening,changed:false});
+assert.deepEqual(suggestions(auditVod,auditOpening).map(({heard,official}) => [heard,official]),
+  [['산업진흥원회에','산업진흥원에']]);
+assert.deepEqual(suggestions({...auditVod,id:'5193'},auditOpening),[]);
+assert.deepEqual(suggestions(auditVod,'산업진흥원 회의 결과를 보고합니다.'),[]);
+console.log('PASS: meeting-default correction, protected distinctions, captured cues, raw and staff edits');

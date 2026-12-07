@@ -1,0 +1,89 @@
+name: Public council VOD archive
+
+on:
+  schedule:
+    - cron: '0 23 * * *'  # 08:00 Asia/Seoul, discovery and ASR
+    - cron: '37 5,11,17 * * *'  # Backlog ASR only
+  workflow_dispatch:
+    inputs:
+      asr_chunks:
+        description: Number of 30-minute ASR chunks (0–8)
+        type: choice
+        options: ['0', '1', '2', '3', '4', '5', '6', '7', '8']
+        default: '4'
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 260
+    concurrency:
+      group: public-council-vod-archive
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: caption-quality-log
+          path: archive-log
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ~/.cache/huggingface/hub
+          key: council-whisper-large-v3-edaa852ec7e145841d8ffdb056a99866b5f0a478
+      - name: Prepare and verify archive tools
+        run: |
+          python -m venv "$RUNNER_TEMP/council-vod"
+          echo "$RUNNER_TEMP/council-vod/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/council-vod/bin/python" -m pip install beautifulsoup4==4.14.3 faster-whisper==1.2.1 ctranslate2==4.9.1 huggingface-hub==0.36.0
+          "$RUNNER_TEMP/council-vod/bin/python" -m unittest discover -s tools -p 'test_vod_archive.py'
+      - name: Discover VODs and refresh official records
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 23 * * *'
+        run: python tools/vod_archive.py --state archive-log/vod-archive
+      - name: Transcribe a bounded portion of the backlog
+        id: asr
+        continue-on-error: true
+        env:
+          CHUNKS: ${{ github.event_name == 'workflow_dispatch' && inputs.asr_chunks || '4' }}
+        run: |
+          if [ "$CHUNKS" = 0 ]; then exit 0; fi
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y ffmpeg
+          fi
+          status=0
+          timeout 225m python -u tools/vod_archive.py --state archive-log/vod-archive --asr-only --asr-chunks "$CHUNKS" || status=$?
+          if [ "$status" -eq 124 ]; then
+            echo '::warning::ASR time limit reached. Completed checkpoints will resume next run.'
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+      - name: Verify editions and commit archive updates
+        run: |
+          python tools/vod_archive.py --state archive-log/vod-archive --verify
+          git -C archive-log add -- vod-archive
+          if git -C archive-log diff --cached --quiet; then exit 0; fi
+          git -C archive-log config user.name 'github-actions[bot]'
+          git -C archive-log config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C archive-log commit -m 'Update public council VOD archive'
+          for attempt in 1 2 3; do
+            git -C archive-log pull --rebase origin caption-quality-log
+            if git -C archive-log push origin HEAD:refs/heads/caption-quality-log; then exit 0; fi
+          done
+          echo 'Concurrent archive branch update prevented publication; rerun the workflow.' >&2
+          exit 1
+      - name: Report transcription errors after saving verified data
+        if: steps.asr.outcome == 'failure'
+        run: exit 1

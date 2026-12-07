@@ -1,4 +1,4 @@
-/* Meeting transcription defaults to 갈음 while protecting explicit distinction contexts. */
+/* Exact meeting-term corrections for automatic transcript display and export. */
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -37,6 +37,28 @@
     });
   }
 
+  function correctDepartment(text) {
+    // VOD 5483, 1264.5–1299.5s: invitation, introduction, and team introduction.
+    return text.replace(/(?<![\p{L}\p{M}\p{N}_"'‘“「『])자원수란과(?=장님[ \t]+나오셔서|장[ \t]+(?:[가-힣]-?){1,3}[가-힣]입니다|[ \t]+소관[ \t]*팀장을[ \t]+소개)/gu, '자원순환과');
+  }
+
+  const sentenceBoundary = /[.!?。？！;\r\n]/u;
+  const agendaLead = /^[ \t]*(?:(?:이어서|다음은|먼저|그럼|그러면)[, \t]+)?$/u;
+  const auditOrReport = /^(?:에[ \t]+대한(?:[ \t]+\d{4}[ \t]*년(?:도)?)?|의|은|는)?[ \t]+(?:행정[ \t]*사무[ \t]*감사|(?:주요[ \t]*)?업무[ \t]*보고)/u;
+  const nameEnding = /^(?:장(?:님)?|에서는|에서|에게|까지|부터|으로|에는|에|의|은|는|이|가|을|를|과|와|도)?(?=$|[^\p{L}\p{M}\p{N}_])/u;
+  const spellingDiscussion = /잘못[ \t]*(?:읽|적|쓴|부르)|오인식|오타|철자|발음|표기/u;
+
+  function correctIndustryAgency(text) {
+    // The council minutes attest 산업진흥원. 진웅원 is the user-reported variant.
+    return text.replace(/(?<![\p{L}\p{M}\p{N}_"'‘“「『])(?:성남[ \t]*)?산업[ \t]*진웅원/gu, (heard, offset, original) => {
+      const before = original.slice(0, offset).split(sentenceBoundary).pop();
+      const after = original.slice(offset + heard.length).split(sentenceBoundary)[0];
+      if (spellingDiscussion.test(before) || spellingDiscussion.test(after)) return heard;
+      if (heard.startsWith('성남')) return nameEnding.test(after) ? '성남산업진흥원' : heard;
+      return agendaLead.test(before) && auditOrReport.test(after) ? '산업진흥원' : heard;
+    });
+  }
+
   function correct(input) {
     const original = String(input ?? '');
     let cursor = 0;
@@ -66,7 +88,7 @@
       previous = position;
     }
     result += original.slice(cursor);
-    result = correctOfficialInquiry(correctCompletion(result));
+    result = correctIndustryAgency(correctDepartment(correctOfficialInquiry(correctCompletion(result))));
     return {text: result, changed: result !== original};
   }
   return Object.freeze({correct});

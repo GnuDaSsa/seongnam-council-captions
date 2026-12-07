@@ -12,9 +12,10 @@
   const captureContexts = new WeakMap(), followingCue = new WeakMap();
   const reportTools=window.CouncilPersonalCaptionReport;
   const reportMode=reportTools?.modeFor?.(location.origin);
-  const showReportForm=reportMode==='hosted' ? reportTools.bindForm(el('vod-report'),el('caption-report-template')) : null;
+  const showReportForm=reportMode==='hosted' ? reportTools.bindForm(el('vod-report'),el('caption-report-template'),closeReport) : null;
   const reportDrafts=new WeakMap();
   let selectedReport=null;
+  let resumeAfterReport=false;
   const pageUrl=new URL(location.href);
   const loopback=pageUrl.protocol==='http:' && ['127.0.0.1','localhost'].includes(pageUrl.hostname);
   const hybrid=pageUrl.searchParams.get('asr')==='hybrid';
@@ -261,7 +262,7 @@
     if (!reportMode) return;
     const panel=el('vod-report'), action=el('vod-report-open');
     if (!panel || !action) return;
-    panel.hidden=showReportForm ? !selectedReport && (track==='existing' || !generated.length) :
+    panel.hidden=showReportForm ? !selectedReport :
       track!=='personal' || (!generated.length && !selectedReport);
     const href=selectedReport?.url || '', disabled=String(!href);
     const cancel=el('vod-report-cancel'), issues=el('vod-report-issues');
@@ -280,6 +281,7 @@
   function chooseReportCue(cue) {
     const meetingId=String(meeting?.id||'');
     if (parseVodId(meeting?.officialPage||'')!==meetingId || !meetingId) return;
+    if (!selectedReport || !video.paused) resumeAfterReport=!video.paused;
     video.pause();
     const quote=safeText(cue), input={meetingId,meetingTitle:meeting.title,cueId:String(cue.id),
       start:cue.start,end:cue.end,speaker:speaker(cue),quote,rawQuote:String(cue.rawText||cue.text||'')};
@@ -300,10 +302,26 @@
       updateReportControl();
     });
   }
-  el('vod-report-cancel')?.addEventListener('click',()=>{
+  function closeReport() {
+    if (!selectedReport) return;
+    const id=String(selectedReport.id), visible=!el('vod-panel').hidden && !document.hidden;
+    const restoreFocus=visible && el('vod-report').contains(document.activeElement);
+    const resume=visible && resumeAfterReport && video.paused && !video.ended;
+    resumeAfterReport=false;
     selectedReport=null;
     renderedCues=null;
     render();
+    if (restoreFocus) {
+      const selector=track==='existing' ? '.vod-report-cue' : '.vod-cue';
+      el('vod-captions').querySelector(selector+'[data-cue-id="'+CSS.escape(id)+'"]')?.focus({preventScroll:true});
+    }
+    if (resume) video.play().catch(()=>{});
+  }
+  el('vod-report-cancel')?.addEventListener('click',closeReport);
+  el('vod-panel').addEventListener('keydown',event=>{
+    if (event.key!=='Escape' || event.isComposing || !selectedReport) return;
+    event.preventDefault();
+    closeReport();
   });
   function render() {
     const cues = cueList(), now = video.currentTime || 0, box = el('vod-captions');
@@ -315,8 +333,9 @@
       for (const cue of cues) {
         const button = document.createElement('button');
         button.type = 'button'; button.className = 'vod-cue'; button.dataset.cueId=String(cue.id);
+        const words = safeText(cue);
         button.append(part('span','vod-cue-time',stamp(cue.start)), part('strong','vod-cue-speaker',speaker(cue)),
-          part('span','vod-cue-text',safeText(cue)), part('small','vod-cue-source',sourceLabel(cue)));
+          part('span','vod-cue-text',words), part('small','vod-cue-source',sourceLabel(cue)));
         if (reportMode && track==='personal') button.setAttribute('aria-pressed',String(selectedReport?.id===cue.id));
         button.onclick = () => {
           if (reportMode && track==='personal' && cue.source==='local') chooseReportCue(cue);
@@ -326,7 +345,8 @@
         };
         const href=window.CouncilLiveSpeaker?.registeredVodHref?.(cue.speaker?.registeredVodReference);
         const canReport=!!showReportForm && track==='existing' && parseVodId(meeting?.officialPage||'')===String(meeting?.id);
-        if (href || canReport) {
+        const terms = cue.source === 'minutes_aligned' ? [] : window.CouncilCommitteeTerms?.suggestions(meeting,words) || [];
+        if (href || canReport || terms.length) {
           const row=part('div','vod-cue-row',''); row.append(button);
           if (href) {
             const link=part('a','registered-vod-reference','발언자 근거 영상');
@@ -346,6 +366,12 @@
             };
             row.append(reportButton);
             if (focusedAction==='report' && reportButton.dataset.cueId===focusedId) referenceToFocus=reportButton;
+          }
+          for (const {heard,official,source} of terms) {
+            const note=part('small','cue-review vod-term-review',`표기 후보 · ${heard} → ${official} `);
+            const link=part('a','','공식 근거');
+            link.href=source; link.target='_blank'; link.rel='noopener noreferrer';
+            row.append(note); note.append(link);
           }
           box.append(row);
         } else box.append(button);
@@ -400,11 +426,48 @@
     try { const url = new URL(value, location.href); return ['https:', 'http:'].includes(url.protocol) ? url.href : ''; }
     catch (_) { return ''; }
   }
+  function renderPreviews(rows) {
+    const archive = window.CouncilDatedArchive;
+    if (!archive) return;
+    const list = el('vod-preview-list');
+    list.replaceChildren();
+    for (const item of rows.slice(0, 8)) {
+      const button = part('button', 'cinema-preview-button', '');
+      button.type = 'button';
+      button.dataset.vodPreviewId = item.id;
+      button.append(archive.posterPreview(item.id),
+        part('strong', 'cinema-preview-title', item.title),
+        part('time', 'cinema-preview-date', item.date));
+      button.lastElementChild.dateTime = item.date;
+      const row = document.createElement('li');
+      row.append(button);
+      list.append(row);
+    }
+    el('vod-preview').hidden = !list.children.length;
+  }
+
+  function updateMeetingPresentation() {
+    const title = el('vod-selected-title');
+    const meta = el('vod-selected-meta');
+    title.textContent = meeting?.title || '';
+    meta.textContent = [meeting?.date, meeting?.body, meeting?.label]
+      .filter(text => text && !meeting.title.includes(text)).join(' · ');
+    title.hidden = !title.textContent;
+    meta.hidden = !meta.textContent;
+    const poster = window.CouncilDatedArchive?.posterPath(meeting?.id);
+    if (poster) video.poster = poster;
+    else video.removeAttribute('poster');
+    for (const button of el('vod-preview-list').querySelectorAll('button')) {
+      if (button.dataset.vodPreviewId === String(meeting?.id)) button.setAttribute('aria-current', 'true');
+      else button.removeAttribute('aria-current');
+    }
+  }
   function selectMeeting(id, initialLink = false) {
     initialSeekCleanup?.(); initialSeekCleanup=null;
     referenceRequest?.abort(); referenceRequest = null; reference = null; referenceState = 'idle'; attributionMeeting = null;
     capturedRequest?.abort(); capturedRequest=null; capturedReference=null;
     ++resolveGeneration; stopPlayer(); meeting = meetings.find(item => String(item.id) === String(id)) || null;
+    updateMeetingPresentation();
     generated = []; catalogCues = []; track = initialLink && pageUrl.searchParams.get('track')==='personal' ? 'personal' : 'existing';
     canGenerate = false; recentCue = null; selectedReport=null;
     const placeholder = el('vod-placeholder'); placeholder.hidden = false;
@@ -576,6 +639,7 @@
     if (loaded) return;
     loaded = true;
     try {
+      const requested = new URL(location.href).searchParams.get('vod');
       const [response,index] = await Promise.all([
         fetch('/data/vod-catalog.json', {cache:'no-store'}),
         fetch('/data/vod-index.json').then(r=>r.ok?r.json():null).catch(()=>null)
@@ -583,14 +647,29 @@
       if (!response.ok) throw Error('목록을 불러올 수 없습니다.');
       const data = await response.json(); meetings = Array.isArray(data.meetings) ? data.meetings : [];
       const existing = new Set(meetings.map(item=>String(item.id)));
+      const archiveBrowser = window.CouncilDatedArchive;
+      const published = new Map();
       for (const row of index?.meetings || []) {
-        if (!existing.has(row.id) && validMeeting(row,row.id)) { meetings.push(row); existing.add(row.id); }
+        if (!validMeeting(row, row.id)) continue;
+        if (archiveBrowser?.validDate(row.date)) published.set(row.id, row);
+        if (!existing.has(row.id)) { meetings.push(row); existing.add(row.id); }
+      }
+      const archive = await archiveBrowser?.load().catch(() => null);
+      for (const listed of archive?.meetings || []) {
+        if (!listed.playlist || !validMeeting(listed, listed.id)) continue;
+        published.set(listed.id, listed);
+        if (!existing.has(listed.id)) {
+          meetings.push(listed);
+          existing.add(listed.id);
+        }
       }
       const select = el('vod-meeting-select'); select.replaceChildren();
       for (const item of meetings) { const option = document.createElement('option'); option.value = String(item.id); option.textContent = [item.date,item.title].filter(Boolean).join(' · '); select.append(option); }
       if (!meetings.length) throw Error('등록된 다시보기 영상이 없습니다.');
-      const requested = new URL(location.href).searchParams.get('vod');
-      const chosen = meetings.find(item => String(item.id) === requested) || meetings[0];
+      const recent = [...published.values()].sort((a, b) => b.date.localeCompare(a.date) || Number(b.id) - Number(a.id));
+      const initialId = existing.has(requested) ? requested : recent[0]?.id;
+      const chosen = meetings.find(item => String(item.id) === initialId) || meetings[0];
+      renderPreviews(recent);
       select.value = String(chosen.id); selectMeeting(chosen.id,requested === String(chosen.id));
       if (requested && requested !== String(chosen.id) && parseVodId(requested) && !el('vod-panel').hidden) {
         el('vod-resolve-input').value = requested;
@@ -602,6 +681,16 @@
   el('vod-resolve-form').addEventListener('submit', resolveMeeting);
   el('vod-resolve-input').addEventListener('input', () => { ++resolveGeneration; el('vod-resolve-status').textContent = ''; });
   el('vod-meeting-select').addEventListener('change', event => selectMeeting(event.target.value));
+  el('vod-preview-list').addEventListener('click', event => {
+    const button = event.target.closest('button[data-vod-preview-id]');
+    if (!button) return;
+    const select = el('vod-meeting-select');
+    if (select.value !== button.dataset.vodPreviewId) {
+      select.value = button.dataset.vodPreviewId;
+      selectMeeting(select.value);
+    }
+    el('vod-viewer').focus();
+  });
   for (const value of ['existing','personal']) {
     el('vod-mode-' + value).addEventListener('change', event => {
       if (!event.target.checked) return;
@@ -614,6 +703,7 @@
   el('vod-generate').addEventListener('click', generate);
   el('vod-stop').addEventListener('click', () => stopCapture('자막 생성을 중지했습니다.'));
   el('vod-asr-toggle')?.addEventListener('click', updateAsrOptions);
+  video.addEventListener('play',()=>{ if (!video.paused) resumeAfterReport=false; });
   for (const event of ['pause','seeking','ratechange','waiting','stalled','ended']) {
     video.addEventListener(event, () => {
       recentCue = null; speechContext = [];
@@ -635,6 +725,6 @@
   video.addEventListener('error', () => { canGenerate = false; stopCapture('영상 오류로 자막 생성을 중지했습니다.'); updateTrackUI('영상 오류로 자막 생성을 중지했습니다.'); el('vod-video-status').textContent = '영상을 재생할 수 없습니다. 공식 영상 보기에서 확인해 주세요.'; });
   document.addEventListener('council:tabchange', event => {
     if (event.detail?.tab === 'tab-vod') loadCatalog();
-    else { ++resolveGeneration; stopCapture('다시보기 탭을 벗어나 자막 생성을 중지했습니다.'); video.pause(); }
+    else { ++resolveGeneration; resumeAfterReport=false; stopCapture('다시보기 탭을 벗어나 자막 생성을 중지했습니다.'); video.pause(); }
   });
 })();
