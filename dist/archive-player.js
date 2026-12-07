@@ -267,21 +267,27 @@
     [445,454,/새해 인사해(?=[ \t,，·ㆍ:：]*(?:(?:및|그리고)[ \t]+)?소통[ \t]*라이브)/u, ()=>'새해 인사회'],
     [694,701,/생생수품 편장투어/u, ()=>'생생소통 현장투어'],
     [2518,2526,/생생포착 문의더린 현황표/u, ()=>'생생포착모니터링 현황표'],
-    [3452,3461,/시민소동태인(?=[ \t]+같은[ \t]+경우)/u, ()=>'시민소통팀']
+    [3452,3461,/시민소동태인(?=[ \t]+같은[ \t]+경우)/u, ()=>'시민소통팀'],
+    [4289,4301,/이 종목 분장님(?:께서는|께서|에게|으로|까지|부터|을|이|은|의|과|도|께)?/u,
+      match=>match.replace('이 종목 분장님','이종목 부위원장님')],
+    [4308,4316,/김혁이 형(?=[ \t]*[,，]?[ \t]*SNS[ \t]*홍보팀장(?:입니다|이에요)?(?![\p{L}\p{M}\p{N}_]))/u,
+      ()=>'김혜경']
   ].map(([start,end,heard,correct])=>({
     start,end,correct,
     pattern:new RegExp(vodQuotedText.source + String.raw`|(?<![\p{L}\p{M}\p{N}_])(${heard.source})(?![\p{L}\p{M}\p{N}_])`,'gu')
   }));
   function correctReportedVodWording(text,cue) {
     if (!Number.isFinite(cue.start) || !Number.isFinite(cue.end) || cue.end<=cue.start) return text;
-    const rule=vod5554Wording.find(({start,end})=>cue.start<end && cue.end>start);
-    if (!rule) return text;
-    return text.replace(rule.pattern,(match,heard,index,original)=>{
-      if (!heard) return match;
-      const before = original.slice(0,index).split(/[.!?。？！\r\n]/u).at(-1);
-      const after = original.slice(index+match.length).split(/[.!?。？！\r\n]/u,1)[0];
-      return vodWordingDiscussion.test(before) || vodWordingDiscussion.test(after) ? match : rule.correct(heard);
-    });
+    for (const rule of vod5554Wording) {
+      if (cue.start>=rule.end || cue.end<=rule.start) continue;
+      text = text.replace(rule.pattern,(match,heard,index,original)=>{
+        if (!heard) return match;
+        const before = original.slice(0,index).split(/[.!?。？！\r\n]/u).at(-1);
+        const after = original.slice(index+match.length).split(/[.!?。？！\r\n]/u,1)[0];
+        return vodWordingDiscussion.test(before) || vodWordingDiscussion.test(after) ? match : rule.correct(heard);
+      });
+    }
+    return text;
   }
   function malformedCueText(cue) {
     return [cue.text,cue.rawText,cue.displayText].some(text=>typeof text==='string' && text.includes('\uFFFD'));

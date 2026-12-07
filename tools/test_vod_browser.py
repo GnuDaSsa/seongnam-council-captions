@@ -206,7 +206,9 @@ with server() as base, sync_playwright() as p:
             (447, '새해 인사해', '새해 인사회', ' 소통라이브에서 안내했습니다.', 454),
             (694, '생생수품 편장투어', '생생소통 현장투어', ' 관련 자료입니다.', 710),
             (2520, '생생포착 문의더린 현황표', '생생포착모니터링 현황표', ', 24건입니다.', 2530),
-            (3452, '시민소동태인', '시민소통팀', ' 같은 경우는 말 그대로 확인이 필요합니다.', 3461)
+            (3452, '시민소동태인', '시민소통팀', ' 같은 경우는 말 그대로 확인이 필요합니다.', 3461),
+            (4289, '이 종목 분장님', '이종목 부위원장님', '을 비롯한 여러 위원님께 감사드립니다.', 4301),
+            (4308, '김혁이 형', '김혜경', ', SNS 홍보팀장입니다.', 4316)
         ]
         for start,heard,confirmed,suffix,outside in terminology:
             chair.evaluate("document.getElementById('vod-video').play()")
@@ -239,6 +241,20 @@ with server() as base, sync_playwright() as p:
         emit_personal(chair,3456,'“시민소동태인 같은 경우는 말 그대로”')
         expect(caption_list.get_by_text('시민소동태인 관련 자료입니다.',exact=True)).to_have_count(1)
         expect(caption_list.get_by_text('“시민소동태인 같은 경우는 말 그대로”',exact=True)).to_have_count(1)
+        emit_personal(chair,4312,'김혁이 형, SNS 홍보팀장급 인사입니다.')
+        emit_personal(chair,4313,'“김혁이 형, SNS 홍보팀장입니다.”')
+        expect(caption_list.get_by_text('김혁이 형, SNS 홍보팀장급 인사입니다.',exact=True)).to_have_count(1)
+        expect(caption_list.get_by_text('“김혁이 형, SNS 홍보팀장입니다.”',exact=True)).to_have_count(1)
+        long_raw = '이 종목 분장님을 비롯한 여러 위원님께 감사드립니다. 김혁이 형, SNS 홍보팀장입니다.'
+        long_corrected = '이종목 부위원장님을 비롯한 여러 위원님께 감사드립니다. 김혜경, SNS 홍보팀장입니다.'
+        chair.evaluate('''text => {
+          window.captureArgs.onCue({start:4299,end:4315,text});
+        }''',long_raw)
+        combined = caption_list.get_by_text(long_corrected,exact=True)
+        expect(combined).to_have_count(1)
+        combined.click()
+        assert chair.evaluate('window.reportedVodCaption.quote') == long_corrected
+        assert chair.evaluate('window.reportedVodCaption.rawQuote') == long_raw
 
         chair.locator('#vod-meeting-select').select_option('5483')
         start_personal(chair,2)
