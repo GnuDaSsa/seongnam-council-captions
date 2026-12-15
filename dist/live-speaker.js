@@ -1291,6 +1291,8 @@
     const plates = rows.filter(row=>!row.interrupted).map(row=>({
       time:captureTime(row.capturedAt),split:row.split===true,
       verifiedSolo:row.usable===true || (row.boundary!==true && row.matchedMembers?.length===1),
+      verifiedName:(row.usable===true || (row.usable==null && row.boundary===false)) &&
+        !row.boundary && !row.sceneCut && Array.isArray(row.matchedMembers) && row.matchedMembers.length===1 ? row.matchedMembers[0] : '',
       members:Array.isArray(row.visibleMembers) ? row.visibleMembers : (Array.isArray(row.matchedMembers) ? row.matchedMembers : []),
       hasMember:row.hasMember===true || !!row.visibleMembers?.length || !!row.matchedMembers?.length,
       roles:Array.isArray(row.roles) ? row.roles : []
@@ -1398,6 +1400,9 @@
   const businessIssue=/(?:사업|예산|집행|지원|규모|대상|확대|참여|계획|편성|운영|실적|증액|감액|효과|지급|산출|기준|선정|시행|계약|정책|홍보|추진|공사|비용|일정)/u;
   const splitResponse=/(?:저희(?:가|는|도|\s*(?:부서|과|국|시))|(?:네|예)[,，.\s]+(?:앞으로|다음부터)).{0,100}?(?:준비|추진|반영|편성|검토|접수|확인|점검|처리|관리|조치|운영|협의|시행|노력|진행|제출|일)(?:을|를)?\s*(?:하고\s*있|하도록\s*하|했|하였|하겠|해\s*왔)/u;
   const notBusinessSpeaker=/(?:위원장|의장)님|(?:의원|위원)님(?!들(?:을)?\s*위해)|나오셔서|대행|대리\s*진행|의사\s*진행|대신|보고\s*드리|선서|(?:심사|회의)(?:를)?\s*(?:시작|진행|마치)|(?:말씀|설명|보고|발언|답변)(?:을)?\s*해\s*주시겠/u;
+  // An opinion about what the chair should consider at budget reconciliation,
+  // not a chair announcing the start of that procedure.
+  const budgetRecommendation=/^(?:우리|추후|이번|향후|나중에|예산안?){0,3}[계개]수조정(?:때|시|에서|할때)[^.!?。！？]{0,75}위원장님(?:이|께서)[^.!?。！？]{0,30}(?:참고|참조|반영|고려|검토)(?:하셨|해주셨)으면좋겠(?:다는생각을합니다|다고생각합니다)[.。!！]?이상입니다[.。!！]?$/u;
   // This pass may upgrade a specific cue, never start a new open-ended floor.
   // A detected nameplate alone is insufficient in either a solo or split view.
   function visualDialogue(meeting,ordered,result,indexed,gaps) {
@@ -1425,9 +1430,36 @@
       if (result[row.id] && (result[row.id].name || result[row.id].role!=='질의자')) return;
       result[row.id]={name:row.name,role:'의원',confidence:'low',method,evidence};
     };
-    const views=ordered.map(({id,cue})=>{
+    function closingBudgetOpinion(prior,cue,covered) {
+      if (!prior || !/위원회/u.test(clean(meeting.title)) || covered.plates.length<2 ||
+          !adjacent(prior.cue,cue,gaps,2,0.1) || gapTouches(prior.cue,cue,gaps)) return '';
+      const lead=registeredStaffText(prior.cue).replace(/\s/g,''),body=registeredStaffText(cue).replace(/\s/g,'');
+      if (!budgetRecommendation.test(body) || /[.!?。！？]/u.test(lead) ||
+          !/(?:저희|우리)(?:상임위(?:원회)?|위원회|예결위)에서[^.!?。！？]{0,56}(?:다뤄|다루|심사|논의|심의)[^.!?。！？]{0,25}(?:고|또|서|만)$/u.test(lead)) return '';
+      const joined=lead+body,other=joined.replace(/(?:의원장|위원장)님[,，]|위원장님(?:이|께서)|(?:의원|위원)님들/gu,'');
+      if ([prior.cue,cue].some(c=>c.capture!=='player' || c.speakerConfirmed || c.speaker?.confirmed ||
+          c.source==='minutes_aligned' || c.provisional || c.stage==='draft' || !cleanPersonalMemberCue(c) ||
+          c.flags?.some(f=>f==='multi_speaker' || f==='mixed_speaker')) ||
+          (result[prior.id] && result[prior.id].role!=='질의자') || TURN_CHAIR_RE.test(joined.replace(/계수조정/gu,'')) ||
+          /[?？]|위원장|의장|님|답변|보고|설명드리|저희부서|집행부|대리|대행|선포|진행하|수고하셨|질의하실|발언하시/u.test(other) ||
+          other.match(TURN_ANSWER_RE) || personalOtherIntro.test(other) || officeMention.test(other) ||
+          meeting.members?.some(member=>joined.includes(member))) return '';
+      const before=indexed.forCue(prior.cue);
+      if (!before?.plates.length || indexed.interruptions.some(t=>t>=before.at && t<covered.end)) return '';
+      const seen=coveredPersonalPlates(indexed.plates,before.at,covered.end),name=seen[0]?.members[0];
+      if (!name || !uniqueMember(meeting,name) || seen[0].time-before.at>6500 || covered.end-seen.at(-1).time>6500 ||
+          seen.at(-1).time-seen[0].time<Math.max(span,10000) || seen.some((p,i)=>!p.split || p.roles.length ||
+            p.members.length!==1 || p.members[0]!==name || (i && p.time-seen[i-1].time>6500))) return '';
+      return name;
+    }
+    const views=ordered.map(({id,cue},i)=>{
       const text=textOf(cue),covered=indexed.forCue(cue);
       if (!covered || cue.capture==='tab' || cue.speakerConfirmed || cue.source==='minutes_aligned') return null;
+      if (budgetRecommendation.test(text.replace(/\s/g,''))) {
+        const prior=ordered[i-1],name=closingBudgetOpinion(prior,cue,covered);
+        if (name) assignMember({id,name},[prior.id,id],'연속 분할 화면 명패와 위원회 심의·계수조정 의견 종결 일치 (추정)');
+        return null;
+      }
       const recalled=recalledQuestion.test(text);
       // A short "제가 질의를 드린..." can also trigger the generic split
       // question scorer. A recollection needs the full follow-up test below.
@@ -1502,6 +1534,61 @@
       }
     }
   }
+  // A member recounting the chair's past refusal is not granting the floor.
+  function personalChairAction(text) {
+    const account=/(?:위원장|의장)님?(?:께서|이|은)[^.!?。！？]{1,90}발언권을(?:제한|차단|박탈|거부)(?:하시고|하시며|하셨|한|했|하였)/u;
+    if (budgetRecommendation.test(text.replace(/\s/g,''))) return TURN_CHAIR_RE.test(text.replace(/계수\s*조정/gu,''));
+    return TURN_CHAIR_RE.test(account.test(text.replace(/\s/g,'')) ? text.replace(/발언권을/u,'') : text);
+  }
+  function personalStatement(words) {
+    return /^(?:(?:네|예|위원장님|저는|제가|본(?:의원|위원)(?:이|은)?|먼저|오늘|지금|오전|오후|회의|시작|진행|에|이|을|를|앞서(?:서)?|[,，.。])){0,14}의사진행발언(?:을|권을)?(?:신청|요청)(?:했|하였|드렸)습니다(?:[.!。！]|$)/u.test(words) ||
+      /(?:^|[.!。！])(?:네|예|저는|그러나|다만)?[,，]?본(?:의원|위원)(?:은|이|의|으로서)[^.!?。！？]{0,65}(?:의견|입장|견해|생각|판단|주장|우려|제안|촉구|반대|찬성)(?:을|를|은|이|에|으로|합니다|드립니다)/u.test(words);
+  }
+  // This evidence is local to a single shot and never seeds the general
+  // question/answer model. Every continuation needs its own verified frame.
+  function soloMemberSpeech(meeting,ordered,result,indexed,gaps) {
+    if (!/위원회/u.test(clean(meeting.title))) return;
+    let prior=null;
+    for (const {id,cue} of ordered) {
+      const previous=prior;
+      prior=null;
+      if (cue.capture!=='player' || cue.speakerConfirmed || cue.speaker?.confirmed || cue.source==='minutes_aligned' ||
+          cue.provisional || cue.stage==='draft' || cue.flags?.some(f=>f==='multi_speaker' || f==='mixed_speaker') ||
+          (!previous && !/(?:의사\s*진행\s*발언|본\s*(?:의원|위원))/u.test(textOf(cue)))) continue;
+      const text=registeredStaffText(cue), words=text.replace(/\s/g,'');
+      const anchor=personalStatement(words);
+      if ((!anchor && !previous) || words.length<10 || !cleanPersonalMemberCue(cue) ||
+          personalChairAction(text) || personalOtherIntro.test(text) ||
+          personalStaffAddress.test(words.replace(/위원장님(?=께서|[,，]?(?:그리고)?동료(?:의원|위원)여러분)/gu,'')) ||
+          visualMixed.test(text) || ANSWER_TO_OTHER.test(text) || text.match(TURN_ANSWER_RE) ||
+          /[?？]|저희|집행부에서는|(?:위원장|의장)으로서|나오셔서|발언하시|하라고|주시기바랍니다|대독|대신|대리진행|(?:답변|보고|설명)드리|수고하셨|선포합니다|상정합니다|마치겠습니다/u.test(words) ||
+          /(?:발언|의견|질의|말씀|질문|토론)(?:을|를)?(?:듣|받|청해|허용|허락|넘기|시작)(?:겠|도록|하겠|해주)|회의를?진행하겠/u.test(words)) continue;
+      const covered=indexed.forCue(cue), seen=covered?.plates;
+      const name=seen?.[0]?.verifiedName;
+      if (!name || !uniqueMember(meeting,name) || gapTouches(cue,cue,gaps) ||
+          (result[id] && (result[id].name ? result[id].name!==name || !['의원','위원'].includes(result[id].role) : result[id].role!=='질의자'))) continue;
+      const {at,end}=covered, first=seen[0].time, last=seen.at(-1).time;
+      const samePlate=p=>!p.split && !p.roles.length && p.verifiedName===name && p.members.length===1 && p.members[0]===name;
+      if (first-at>6500 || end-last>6500 || indexed.interruptions.some(t=>t>=at && t<end) ||
+          seen.some((p,i)=>!samePlate(p) || (i && p.time-seen[i-1].time>6500))) continue;
+      const continuing=previous && previous.name===name && adjacent(previous.cue,cue,gaps,2,0.1) &&
+        first>previous.last && first-previous.last<=6500 && !indexed.interruptions.some(t=>t>=previous.last && t<at) &&
+        coveredPersonalPlates(indexed.plates,previous.last,at).every(samePlate);
+      if (!continuing && (!anchor || last-first<5000)) continue;
+      // A possessive reference to a colleague's argument is not an invitation.
+      const reference=/(?:의원|위원)님?의[^.!?。！？]{0,24}(?:발언|의견|주장|질의|요청)/u.test(words);
+      if (/(?:의원|위원)님(?!의)/u.test(words) || meeting.members.some(member=>words.includes(member) &&
+          (!reference || member===name || !new RegExp(escapeRegExp(member)+'(?:의원|위원)님?의','u').test(words)))) continue;
+      if (!anchor && !reference &&
+          !/(?:회의(?:록|에서|가|에|말미)|의사진행|발언권|찬반토론|반대의견|삭감의견|위원회|동료위원|안건|의회의|의정활동|위원들)/u.test(words)) continue;
+      const origin=anchor ? id : previous.origin;
+      if (!result[id]?.name) result[id]={name,role:'의원',confidence:'low',
+        method:'단독 화면의 반복 명패와 본인 의사진행 발언·의견 개진 문맥 일치 (추정)',
+        evidence:origin===id ? [id] : [origin,id]};
+      prior={name,cue,last,origin};
+    }
+  }
+
   function personalPlateTitle(plates, solo) {
     let observed='';
     for (const row of plates) {
@@ -2115,7 +2202,8 @@
         continue;
       }
       const isChairCue = Boolean(callMatch || endMatch || reportStart || reportEnd || deptEnd || bareThanks ||
-        thanksClosing || chairFollowUp || TURN_CHAIR_RE.test(text) || existingChair);
+        thanksClosing || chairFollowUp || (meeting.staffLabelsOnly===true && cue.capture==='player' ?
+          personalChairAction(text) : TURN_CHAIR_RE.test(text)) || existingChair);
 
       // Merged chair call + called member's opening in one chunk ("서운경 의원님. 실장님. 네.").
       // Opens the called member's turn; the mixed cue itself abstains.
@@ -2251,6 +2339,7 @@
       // Runs before generic unnamed '질의자' handling so an addressed question ("과장님, ...인가요?")
       // during a sustained solo/split member plate also opens the turn and upgrades to the member's name.
       if ((!existing || (!existing.name && existing.role === '질의자')) &&
+          !(meeting.staffLabelsOnly===true && cue.capture==='player' && personalStatement(text.replace(/\s/g,''))) &&
           (state.mode === 'idle' || (state.mode === 'turn' && !state.member && !state.interrupted)) && !state.expectAnswer && personalIndex) {
         let plateMember = '', plateMethod = '';
         const covered = personalIndex.forCue ? personalIndex.forCue(cue) : null;
@@ -2566,6 +2655,104 @@
     return publicTurnState(attributeWithState(meeting, cues, observations, gaps).state);
   }
 
+  // Old recordings sometimes repeat an automatic name long after the chair
+  // gives the floor away. A direction is negative evidence only: it cannot
+  // assign a name to a caption, or establish that the invitee actually spoke.
+  const legacyEnd=/^(?:(?:네|예))?(?:(?:이상입니다|(?:이상으로)?(?:제)?(?:질의|질문|발언)(?:을|를)?마치겠습니다)|(?:[가-힣]{2,4}(?:위원|의원)님)?(?:수고|고생)(?:많이)?하셨습니다)$/u;
+  const legacyCall=/^(?:네|예|자|그럼|그러면|다음은?|다음으로|이어서|우리|먼저|안계시면){0,4}([가-힣]{2,4})(?:의원|위원)님?(?:(?:의원|위원)님?)?(.+)$/u;
+  const legacyDirection=/^(?:먼저|추가로?|보충|계속해서|계속|마저|나오셔서|나오셔|나와서){0,2}(?:질의|지리|질문|발언|말씀)(?:을|를)?(?:하십시오|하십시요|하세요|하시죠|하시겠습니까|하시(?:기|길)바랍니다|(?:해|하여)주(?:십시오|세요|시죠|시기바랍니다))$/u;
+  const legacyAside=/^먼저(?:하라고하시죠|하시겠대요?)$/u;
+  function guardSpeakerRows(rows,members) {
+    if (!Array.isArray(rows)) return [];
+    const counts=new Map();
+    for (const value of Array.isArray(members) ? members : []) {
+      const name=typeof value==='string' ? value.replace(/\s/g,'') : '';
+      if (/^[가-힣]{2,4}$/u.test(name)) counts.set(name,(counts.get(name)||0)+1);
+    }
+    const known=name=>counts.get(name)===1 ? name : '';
+    const blocked=new Map();
+    let previous=null, last=null, pending=null, residual=null, closed=false;
+    return rows.map((row,index)=>{
+      if (!row || typeof row!=='object') return row;
+      const start=number(row,'start'), end=number(row,'end');
+      const now={index,start,end:end>=start ? end : start,at:captureTime(row.observedAt)};
+      function near(then,maxRows=6,seconds=policy.turnBreakSeconds) {
+        if (!then || index-then.index>maxRows) return false;
+        if (Number.isFinite(start) && Number.isFinite(then.start) &&
+            (start<then.start-1 || start-then.end>seconds)) return false;
+        const elapsed=(now.at-then.at)/1000;
+        return !Number.isFinite(elapsed) || (elapsed>=-1 && elapsed<=seconds+(then.end-then.start || 0));
+      }
+      if (row.resetSpeakerContext || !near(previous)) {
+        blocked.clear();
+        last=pending=residual=null;
+        closed=false;
+      }
+      const label=clean(row.speaker).replace(/\s/g,'');
+      const name=known(label) || known(label.match(/^([가-힣]{2,4})(?:의원|위원)$/u)?.[1]) ||
+        known(label.match(/^(?:의원|위원)([가-힣]{2,4})$/u)?.[1]);
+      const preserve=row.preserveSpeaker===true || row.speakerConfirmed===true || row.source==='minutes_aligned';
+      const parts=textOf(row).replace(/“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"]*"|'[^']*'/gu,'#')
+        .replace(/[\s,，]/gu,'').split(/[.!?。！？…]+/u).filter(Boolean);
+      let target='', aside='', call=false, mixed=false;
+      let ended=closed && near(previous,1,policy.handoffSeconds);
+      for (let i=0;i<parts.length;i++) {
+        const part=parts[i], address=legacyCall.exec(part);
+        const quoted=/^(?:라고|라며|라는|이라고|이렇게말)/u.test(parts[i+1] || '');
+        if (!quoted && address && known(address[1]) && legacyDirection.test(address[2])) {
+          call=true;
+          target=address[1];
+        } else if (!quoted && ended && address && known(address[1]) && legacyAside.test(address[2])) {
+          aside=address[1];
+        } else if (!quoted) {
+          const intro=part.replace(/^(?:네|예|안녕하십니까|안녕하세요|저는){0,3}/u,'');
+          const self=known(intro.match(/^([가-힣]{2,4})(?:의원|위원)입니다$/u)?.[1]) ||
+            known(intro.match(/^(?:의원|위원)([가-힣]{2,4})입니다$/u)?.[1]);
+          if (self) {
+            mixed ||= !!target && target!==self;
+            target=self;
+          }
+        }
+        ended=legacyEnd.test(part) && !quoted;
+      }
+      closed=ended;
+      previous=now;
+      // An indirect suggestion after a closing can end a stale label, but
+      // cannot identify the next speaker or restore an earlier identity.
+      if (aside && !target && near(last) && last.name!==aside) blocked.set(last.name,now);
+      if (preserve && name && !call) target=name;
+      // If only the chair line was mislabeled, a correctly recognized
+      // invitee ends that error. The previous proposer can still answer.
+      if (!call && pending?.mislabel && name===pending.name && near(pending,3,30)) blocked.delete(pending.mislabel);
+      if (target) {
+        const prior=near(last) ? last.name : '';
+        const mislabel=call && !preserve && name!==target && !near(blocked.get(name)) ? name : '';
+        if (!call && prior && prior!==target) blocked.set(prior,now);
+        if (name && name!==target) blocked.set(name,now);
+        blocked.delete(target);
+        if (residual?.name===target) residual=null;
+        pending=call ? {...now,name:target,prior,mislabel} : null;
+        last={...now,name:target};
+      }
+      if (!name) return row;
+      const contrary=pending && near(pending,3,30) && pending.name!==name && (!pending.prior || pending.prior===name);
+      if (!call) pending=null;
+      // Repeated automatic errors can span many anonymous questions and
+      // replies. Anonymous rows are not independent proof of a return.
+      const recurring=residual?.repeated && residual.name===name;
+      if (!preserve && (call || mixed || contrary || recurring || near(blocked.get(name)))) {
+        if (name!==target) {
+          blocked.set(name,now);
+          residual={name,repeated:residual?.name===name};
+        }
+        return {...row,speaker:'발언자 미확인'};
+      }
+      residual=null;
+      last={...now,name};
+      return row;
+    });
+  }
+
   function attribute(meeting,cues,observations=[],gaps=[],officeContext) {
     return attributeWithState(meeting,cues,observations,gaps,officeContext).result;
   }
@@ -2769,7 +2956,10 @@
       }
     }
     if (meeting.staffLabelsOnly===true) {
-      if (personalIndex) visualDialogue(meeting,ordered,result,personalIndex,safeGaps);
+      if (personalIndex) {
+        visualDialogue(meeting,ordered,result,personalIndex,safeGaps);
+        soloMemberSpeech(meeting,ordered,result,personalIndex,safeGaps);
+      }
       for (const [id,guess] of Object.entries(result)) {
         const label=captionSpeaker(guess);
         if (label) result[id]=label;
@@ -2798,5 +2988,5 @@
           Number(sourcePosition.slice('position='.length))>maxSeconds))) return '';
     return page+'?pk_vod_no='+vodId+'&position='+Math.floor(position);
   }
-  return Object.freeze({attribute,summarizeTurnState,captionSpeaker,displayCandidate,acousticProof,podiumProof,registeredVodHref,policyVersion:policy.version});
+  return Object.freeze({attribute,summarizeTurnState,captionSpeaker,displayCandidate,guardSpeakerRows,acousticProof,podiumProof,registeredVodHref,policyVersion:policy.version});
 });

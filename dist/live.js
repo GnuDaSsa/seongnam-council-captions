@@ -68,7 +68,7 @@
     const legacyCount = localCues.filter(provisional).length;
     el('live-legacy-drafts').hidden = !personal || !legacyCount;
     el('live-legacy-drafts-label').textContent = `이전 빠른 자막 ${legacyCount}건 포함`;
-    window.CouncilLiveMinutes?.updatePersonal?.(personalKey, {...personalRecord,cues:localCues,includeLegacyDrafts:includeLegacyDrafts.checked});
+    window.CouncilLiveMinutes?.updatePersonal?.(personalKey, {...personalRecord,cues:hasRetiredSpeakers ? localCues.map(restoredCue) : localCues,includeLegacyDrafts:includeLegacyDrafts.checked});
     el('local-save-txt').disabled = !personalRows().length;
     el('live-storage-status').hidden = !personal || !personalRecord.storageUnavailable;
   }
@@ -212,9 +212,36 @@
     const selfIntro = /자기소개|self[_ -]?intro/i.test(String(speaker.method || ''));
     return `${identity} · ${selfIntro ? '자기소개 단서 · ' : ''}추정`;
   }
+  // Re-evaluate saved automatic labels without overwriting the recording.
+  // Manual edits take priority both on screen and in the exported record.
+  let retiredSpeakers = new WeakMap(), hasRetiredSpeakers = false;
+  const restoredCue = cue => retiredSpeakers.get(cue) || cue;
+  function guardRestoredSpeakers() {
+    retiredSpeakers = new WeakMap();
+    hasRetiredSpeakers = false;
+    const guard = window.CouncilLiveSpeaker?.guardSpeakerRows;
+    const describe = window.CouncilMinutesFormat?.speechSpeaker;
+    if (!personal || !guard || !describe || !meeting?.members?.length || !localCues.length) return;
+    const cues = localCues.filter(cue=>!provisional(cue) && !rejected(cue));
+    let previous = NaN;
+    const rows = cues.map(cue=>{
+      const info = window.CouncilLiveMinutes?.speechEdit?.(cue) || {};
+      const who = describe(cue,info,automaticSpeaker,value=>value);
+      const now = Date.parse(cue.observedAt);
+      const resetSpeakerContext = personalRecord.gaps.some(gap=>Date.parse(gap.start)<=now && (!gap.end || Date.parse(gap.end)>previous));
+      previous = now;
+      return {...cue,...who,text:info.text ?? cue.text,resetSpeakerContext};
+    });
+    guard(rows,meeting.members).forEach((row,index)=>{
+      if (row.speaker!==rows[index].speaker && !rows[index].preserveSpeaker) {
+        retiredSpeakers.set(cues[index],{...cues[index],speaker:undefined});
+        hasRetiredSpeakers = true;
+      }
+    });
+  }
   function personalDisplayCue(cue) {
     const value = window.CouncilLiveMinutes?.personalSpeaker?.(personalKey,cue);
-    if (!value) return cue;
+    if (!value) return restoredCue(cue);
     const roleOnly = cue.speaker?.role === value && !cue.speaker?.name;
     return {...cue,speakerConfirmed:true,speaker:{name:roleOnly ? '' : value,role:roleOnly ? value : ''}};
   }
@@ -1095,8 +1122,12 @@
     const doc={title:`${meeting.title} ${meeting.label}`,date:meeting.scheduledAt?.slice(0,10) || '',body:`성남시의회 ${meeting.title}`,
       sourceUrl:source,sourceLabel:tabAudio ? '공식 방송 안내' : undefined,
       coverage:personal ? (tabAudio ? '공유한 탭 오디오 포함 · 원본 미확인' : '이 브라우저에서 수집한 자동 자막.') : '저장 시 표시된 공유 자동 자막.',segments};
+    if (!textOnly) {
+      doc.members = meeting.members;
+      doc.agenda = meeting.agenda;
+    }
     if (!textOnly) doc.speechRows = window.CouncilMinutesFormat.speechRows({
-      archive:{cues:personal ? localCues : cues, gaps:(personal ? personalRecord : lastShared)?.gaps || [],
+      archive:{cues:personal ? (hasRetiredSpeakers ? localCues.map(restoredCue) : localCues) : cues, gaps:(personal ? personalRecord : lastShared)?.gaps || [],
         nameplates:observations, ...(!personal && historyWindow ? sharedBoundaries : null)},
       include:cue=>!personal || includeLegacyDrafts.checked || !provisional(cue),
       read:cue=>safeText(cue,observations), edit:window.CouncilLiveMinutes?.speechEdit,
@@ -1115,7 +1146,11 @@
     controls();
     window.CouncilLiveMinutes.select({...meeting,source},personal ? {key:personalKey} : null);
     const savedCues = personalRecord.cues;
-    if (personal) updateLocalSpeakers('fill-missing');
+    if (personal) {
+      updateLocalSpeakers('restore-nameplates');
+      updateLocalSpeakers('fill-missing');
+    }
+    guardRestoredSpeakers();
     personalRecord.cues = localCues;
     syncPersonal('ended',localCues !== savedCues);
     render(currentRows());
@@ -1146,7 +1181,10 @@
     switchTrack(!personal);
   });
   document.addEventListener?.('council:personal-speaker-edit',event=>{
-    if (personal && event.detail?.key === personalKey) render(currentRows());
+    if (personal && event.detail?.key === personalKey) {
+      guardRestoredSpeakers();
+      render(currentRows());
+    }
   });
   video.muted=true;
   document.addEventListener?.('visibilitychange',()=>{ if (document.hidden) stopNameplates(); else startNameplates(); });
@@ -1276,7 +1314,6 @@
     personalRecord = readPersonal(personalKey);
     includeLegacyDrafts.checked = false;
     lastShared = null; localCues = personalRecord.cues;
-    updateLocalSpeakers('restore-nameplates');
     sharedHold=null;selectedReport=null;reportDrafts.clear();resetSharedHistory();
     el('minutes-open').disabled = false;
     el('live-inline-frame').hidden = true; el('live-inline-frame').removeAttribute('src');

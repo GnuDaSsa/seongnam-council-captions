@@ -135,11 +135,16 @@
       const data = await getJson('/api/archive/meetings/' + encodeURIComponent(id));
       if (data.meeting?.id !== id || !Array.isArray(data.minutes?.cues) || !data.minutes.cues.length) throw Error('invalid minutes');
       const documentData = {minutesLines:documentLines(data.meeting, data.minutes)};
-      if (kind === 'hwpx') documentData.speechRows = window.CouncilMinutesFormat.speechRows({
-        archive:data.minutes,
-        candidate:cue=>cue.flags?.some(flag=>riskFlags.has(flag)) ? undefined : cue.speaker,
-        normalize:window.CouncilLiveSpeaker?.captionSpeaker
-      });
+      if (kind === 'hwpx') {
+        documentData.members = data.meeting.members;
+        documentData.title = data.meeting.title;
+        documentData.agenda = data.meeting.agenda;
+        documentData.speechRows = window.CouncilMinutesFormat.speechRows({
+          archive:data.minutes,
+          candidate:cue=>cue.flags?.some(flag=>riskFlags.has(flag)) ? undefined : cue.speaker,
+          normalize:window.CouncilLiveSpeaker?.captionSpeaker
+        });
+      }
       const blob = kind === 'hwpx' ? window.CouncilExports.minutesHwpx(documentData) :
         new Blob([window.CouncilExports.minutesText(documentData)], {type:'text/plain;charset=utf-8'});
       const link = element('a');

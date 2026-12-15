@@ -914,6 +914,27 @@ async function run() {
     assert.equal(context.exported.segments[3].speaker,'직접 확인 · 확인');
     assert.equal(context.exported.speechRows[2].speaker,'이군수 의원');
     assert.equal(context.exported.speechRows[3].speaker,'직접 확인');
+    const legacy={...afterCut,id:'2883',scheduledAt:'2020-01-05T00:00:00Z',agenda:['제3회 추가경정예산안']};
+    const key=JSON.stringify([Date.parse(legacy.scheduledAt),legacy.title]);
+    const rows=['이군수 의원입니다.','안극수 의원님, 질의해 주십시오.','어떻게 준비하고 있습니까?',
+      '내년에도 계속됩니까?', '앞서 말씀드렸습니다.'].map((text,i)=>({...oldCues[i],text,rawText:text,
+        speaker:i===1 ? undefined : prior,speakerConfirmed:i===4}));
+    saved.set('council-personal-minutes:'+key+':old3:meta',JSON.stringify({speaker:'직접 입력'}));
+    saved.set('council-personal-live:'+key,JSON.stringify({cues:rows,gaps:[],nameplates:[],origin:Date.parse(stamp(0)),nextId:5}));
+    scheduleData={...scheduleData,meetings:[...scheduleData.meetings,legacy]};
+    await refresh();
+    chooseCommittee(legacy.id);
+    const labels=el('live-captions').children.map(row=>row.children[1].children[0].textContent);
+    assert.match(labels[0],/이군수 의원/);
+    assert.equal(labels[2],'발언자 미확인','a later direct invitation must veto a stale inherited speaker without a plate');
+    assert.equal(labels[3],'직접 입력 · 확인');
+    assert.match(labels[4],/이군수 의원 · 확인/);
+    assert.equal(JSON.parse(saved.get('council-personal-live:'+key)).cues[2].speaker.name,'이군수','the view never rewrites the archived guess');
+    el('live-save').onclick();
+    assert.equal(context.exported.segments[2].speaker,'발언자 미확인');
+    assert.equal(context.exported.speechRows[3].speaker,'직접 입력');
+    assert.equal(context.exported.members.join(','),legacy.members.join(','));
+    assert.equal(context.exported.agenda.join(','),legacy.agenda.join(','));
   }
   {
     const review={...official,id:'2998',title:'소관 안건 설명 위원회',

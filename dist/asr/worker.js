@@ -185,6 +185,12 @@ async function recognizeSmall(data) {
     // Retry without the meeting / previous turn only after sustained voice.
     if (voicedSeconds>=3.5 && (s==='성남시의회회의발언입니다' || s===letters(councilTerms))) return true;
     if (voicedSeconds>=2.4 && /^(?:의장|의원|위원장|성남시|예산|조례|집행부)+$/u.test(s)) return true;
+    // The decoder can combine words from the glossary with the session
+    // number. Retry only an entire prompt, never a real agenda sentence.
+    if (voicedSeconds>=3.5 && /^(?:성남시의회회의발언입니다)?(?:의장|의원|위원장|성남시|예산|조례|집행부|제\d{1,3}회추가경정예산안?){0,12}제\d{1,3}회의발언입니다$/u.test(s)) return true;
+    if (voicedSeconds>=3.5 && /^성남시의회회의발언입니다(?:의장|의원|위원장|성남시|예산|조례|집행부){2,10}$/u.test(s)) return true;
+    if (voicedSeconds>=7 && (/^제\d{1,3}회$/u.test(s) ||
+        /^0몬[ \t]+PT$/u.test(value))) return true;
     if (voicedSeconds>=3.5 && !/[.!?。！？\d]/u.test(value) && /^([가-힣]{7,20})\1+$/u.test(s) &&
         /(?:의원|위원장|집행부|위원회)/u.test(s) && !/(?:니다|세요|어요|해요|군요|지요)$/u.test(s)) return true;
     return !!committeeHint && !!s && s.length%committeeHint.length===0 &&

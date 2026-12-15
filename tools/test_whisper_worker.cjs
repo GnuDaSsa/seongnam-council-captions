@@ -346,3 +346,30 @@ test('a long catch-up block after a gap may recover a title echo without names o
   assert.equal(h.messages.at(-1).text,text);
   assert.deepEqual([h.messages.at(-1).start,h.messages.at(-1).end],[32,48]);
 });
+test('stray agenda prompts are retried without the previous caption and never kept as speech context',async()=>{
+  const genuine='담당 부서에서 내년 계획을 다시 제출하겠습니다.';
+  for(const hint of ['제3회의 발언입니다.', '의원, 위원장, 예산, 제3회 추가경정예산, 제3회의 발언입니다.',
+      '성남시의회 회의 발언입니다. 의장, 의원, 위원장, 예산.', '제3회', '0몬 PT']) {
+    const h=harness({outputs:[hint,genuine]});
+    await h.send({type:'init',quality:'shared-grade',hints:'경제환경위원회'});
+    await h.send({type:'audio',samples:new Float32Array(12*16000).fill(.07),start:0,end:12,catchUp:true});
+    assert.equal(h.messages.at(-1).text,genuine,hint);
+    assert.equal(h.decodes.length,2);
+    assert.deepEqual([...h.decodes.at(-1).options.decoder_input_ids],[9,10,11,12]);
+  }
+  for(const text of ['제3회 추가경정예산안','제3회 추가경정예산을 포함해 요구했습니다.',
+      '위원장, 의원, 예산을 검토해 주십시오.','제3회에는 300억이었어요.', '의원님, 예산입니다.','0원 PT','0세 CT','0표 AI','0주 AI','0인 AI','그분의 제3회 발언입니다.']) {
+    const h=harness({outputs:[text]});
+    await h.send({type:'init',quality:'shared-grade',hints:'본회의'});
+    await h.send({type:'audio',samples:new Float32Array(12*16000).fill(.08),start:0,end:12,catchUp:true});
+    assert.equal(h.messages.at(-1).text,text);
+    assert.equal(h.decodes.length,1);
+  }
+  const h=harness({outputs:['제3회','제3회의 발언입니다.','예.']});
+  await h.send({type:'init',quality:'shared-grade',hints:'본회의'});
+  await h.send({type:'audio',samples:new Float32Array(12*16000).fill(.07),start:0,end:12,catchUp:true});
+  assert.equal(h.messages.at(-1).rejected,true);
+  await h.send({type:'audio',samples:new Float32Array(1*16000).fill(.07),start:12,end:13});
+  assert.equal(h.messages.at(-1).text,'예.');
+  assert.ok(!h.decodes[2].options.decoder_input_ids.includes(' 제3회의 발언입니다.'));
+});

@@ -75,10 +75,153 @@
     e.setUint32(0,0x06054b50,true); e.setUint16(8,entries.length,true); e.setUint16(10,entries.length,true); e.setUint32(12,size,true); e.setUint32(16,offset,true);
     return new Blob([...local,...central,end], {type:"application/hwp+zip"});
   }
+  // Clean only automatic speech on the way to the reading copy. Keep one
+  // result per original row. An empty row is a hard turn boundary, never
+  // permission to join the turns on its two sides. TXT and VTT use lines().
+  const quoted=/["'‘’“”「」『』《》〈〉≪≫]|오타|오인식|표기|발음|철자|인용|라고[ \t]+(?:말|읽|했)/u;
+  // Preserve quantities written out in Korean, decisions and procedural
+  // responses. Repeated assent and dissent can each carry a vote.
+  const protectedWords=/(?:정회|속개|동의|이의|재청|철회|거수|기립|원안|수정안|개의|산회|부동의|의사봉|아니|아닙|않[겠았습을는]|없[었습음]|(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|[영일이삼사오육칠팔구십백천만억조])[ \t]*(?:명|건|개|곳|번|차례|차|년|회|월|일|시|분|초|주|시간|달|살|세|표|석|톤|원|억|만|퍼센트)|찬성|반대|기권|의결|표결|재석|가결|부결|선포|보류|동의합니다|[가-힣]{2,4}[ \t]*(?:의원|위원|과장|국장)님|불참|참석|정족수|이의[ \t]*없|(?:\d|[십백천만억조])[ \t]*(?:원|억|만|천|조|명|건|개|월|일|시|분|표|%|퍼센트)|[₩$€])/u;
+  const compactSpeech=value=>value.normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu,'');
+  const loneMarker=/^(?:\((?:음악|인트로|엔딩|간주|박수|웃음|무음|잡음|music|applause|silence)\)|\[(?:음악|인트로|엔딩|간주|박수|웃음|무음|잡음|music|applause|silence)\])$/iu;
+  const promptList=/^(?:성남시의회회의발언입니다)?(?:의장|의원|위원장|성남시|예산|조례|집행부|제\d{1,3}회추가경정예산안?){2,12}제\d{1,3}회의발언입니다$/u;
+  function speechNoise(text,span) {
+    if (!text || loneMarker.test(text) || /^(?:[\s.…·~_=*-]|�)+$/u.test(text)) return true;
+    if (quoted.test(text)) return false;
+    const s=compactSpeech(text);
+    if (promptList.test(s) || /^(?:성남시의회회의발언입니다)?의장의원위원장성남시예산조례집행부$/u.test(s) ||
+        /^성남시의회회의발언입니다(?:의장|의원|위원장|성남시|예산|조례|집행부){0,10}$/u.test(s)) return true;
+    if (span>=7 && (/^제\d{1,3}회의발언입니다$/u.test(s) ||
+        /^0몬[ \t]+PT$/u.test(text))) return true;
+    if (/^\d{1,3}(?:,\s*(\d{3}))(?:,\s*\1){7,}(?:[ \t]*원)?[.]?$/u.test(text)) return true;
+    // A whole row stuck on one word. Do not treat short answers or an
+    // intentional roll call as an empty recording.
+    return s.length>=12 && /^([가-힣]{2,10})\1{5,}$/u.test(s) &&
+      !protectedWords.test(text) && !/(?:네|예|아니|잠깐|맞아|감사|찬성|반대|그렇|위원|의원|없습|있습|습니다|입니다)/u.test(s);
+  }
+  function removeEchoes(text) {
+    if (quoted.test(text) || text.length>5000) return text;
+    // Sentence ends are evidence of a boundary. Keep short backchannels,
+    // numeric changes, named calls and conflicting sentences exactly as heard.
+    const parts=text.split(/(?<=[.!?。！？])(?=[ \t]+)/u), kept=[];
+    for (const part of parts) {
+      const line=part.trim(), size=compactSpeech(line).length;
+      if (kept.length && kept.at(-1).trim()===line && size>=10 && size<=140 &&
+          !protectedWords.test(line) && !/\d/u.test(line)) continue;
+      kept.push(part);
+    }
+    let result=kept.join('').replace(/(?<=[.?!。！？])[ \t]+(?:-[ \t]+){3,}(?=[가-힣])/gu,' ');
+    // Long Korean loops may be wrapped around a useful introduction or ending.
+    // Reduce only an exact repeated span, with no punctuation or quantities inside it.
+    result=result.replace(/(?<![가-힣])([가-힣][가-힣 \t]{9,46}?[가-힣])(?:[ \t]+\1){2,}(?![가-힣])/gu,
+      (all,unit)=>compactSpeech(unit).length>=10 && !protectedWords.test(unit) ? unit : all);
+    return result;
+  }
+  function neighboring(a,b) {
+    if (!a||!b||a.preserveText||b.preserveText||a.preserveSpeaker||b.preserveSpeaker||
+        a.speaker!==b.speaker || !a.text || !b.text || b.resetSpeakerContext) return false;
+    if (Number.isFinite(a.captureSecond) && Number.isFinite(b.captureSecond)) {
+      const delta=b.captureSecond-a.captureSecond;
+      return !b.captureGap && delta>=0 && delta<=8;
+    }
+    if (b.breakBefore || !Number.isFinite(a.end) || !Number.isFinite(b.start) ||
+        b.start-a.end < -.15 || b.start-a.end>3) return false;
+    if (a.observedAt && b.observedAt) {
+      const delta=(Date.parse(b.observedAt)-Date.parse(a.observedAt))/1000;
+      if (!(delta>=0 && delta<=a.end-a.start+3)) return false;
+    }
+    return true;
+  }
+  // Chunked audio sometimes restarts in the middle of the same phrase.
+  // Retain the first complete cycle, never a second label or any new word.
+  function trimCyclicEcho(rows) {
+    const words=rows.map(row=>{
+      if (row.preserveText || row.preserveSpeaker || row.text.length>220 ||
+          !/^[가-힣 \t]+$/u.test(row.text) || protectedWords.test(row.text)) return null;
+      return row.text.split(/[ \t]+/u);
+    });
+    for (let i=0;i+2<rows.length;i++) {
+      const first=words[i];
+      if (!first || first.length<6) continue;
+      const limit=Math.min(12,Math.floor(first.length*.65));
+      for(let n=3;n<=limit;n++) {
+        const unit=first.slice(0,n);
+        if (new Set(unit).size<3 || unit.join('').length<12 || !first.every((w,k)=>w===unit[k%n])) continue;
+        let end=i+1, total=first.length;
+        while (end<rows.length && words[end]?.length>=n*1.5 && neighboring(rows[end-1],rows[end]) &&
+            unit.some((_,p)=>words[end].every((w,k)=>w===unit[(p+k)%n]))) {
+          total+=words[end++].length;
+        }
+        if (end-i<3 || total<n*6) continue;
+        const prior=neighboring(rows[i-1],rows[i]) ? rows[i-1].text.split(/[ \t]+/u) : [];
+        let overlap=0;
+        for(let count=n-1;count>=2;count--) {
+          if (prior.length>=count && prior.slice(-count).join(' ')===unit.slice(-count).join(' ')) {
+            overlap=count;break;
+          }
+        }
+        rows[i].text=unit.slice(0,n-overlap).join(' ');
+        for (let k=i+1;k<end;k++) rows[k].text='';
+        i=end-1;break;
+      }
+    }
+  }
+  function prepareSpeechRows(meeting) {
+    if (!Array.isArray(meeting?.speechRows)) return Array.isArray(meeting?.segments) ? meeting.segments : [];
+    const raw=meeting.speechRows;
+    const guard=global.CouncilLiveSpeaker?.guardSpeakerRows;
+    const source=guard && Array.isArray(meeting.members) ? guard(raw,meeting.members) : raw;
+    const corrections=global.CouncilKoreanCorrections;
+    const context=corrections?.meetingOptions?.(meeting,[]) || {};
+    // Name spelling and OCR are settled before saving. Do not guess a new
+    // person while cleaning a paragraph.
+    const options={...context,members:[]};
+    const rows=source.map(row=>{
+      const text=clean(row?.text).trim();
+      if (row?.preserveText || !text || /["'‘’“”「」『』《》〈〉≪≫]|오타|오인식|표기|발음|철자|인용/u.test(text)) return {...row,text};
+      if (speechNoise(text,row.end-row.start)) return {...row,text:''};
+      const filtered=removeEchoes(text);
+      return {...row,text:corrections?.correct?.(filtered,options).text ?? filtered};
+    });
+    for (let i=0;i<rows.length;i++) {
+      const first=rows[i];
+      if (!first.text || first.preserveText || quoted.test(first.text)) continue;
+      const s=compactSpeech(first.text);
+      // Two adjacent fragments of the decoder prompt can occupy separate
+      // cues. A bare title, ordinary short word or agenda number alone stays.
+      if (/^제\d{1,3}회의발언입니다$/u.test(s) && !first.preserveSpeaker &&
+          promptList.test(compactSpeech(raw[i+1]?.text || '')) &&
+          neighboring(first,source[i+1])) { first.text=''; continue; }
+      const next=rows[i+1],last=rows[i+2];
+      // A long, isolated connective followed by both halves of a decoder
+      // prompt is an interrupted decode. Keep it in every other context.
+      if (first.text==='이는' && first.end-first.start>=12 &&
+          /^제\d{1,3}회의발언입니다$/u.test(compactSpeech(raw[i+1]?.text || '')) &&
+          promptList.test(compactSpeech(raw[i+2]?.text || '')) &&
+          neighboring(first,source[i+1]) && neighboring(source[i+1],source[i+2])) {
+        first.text=''; continue;
+      }
+      if (/^(?:의장|의원|위원장|예산)[,，]$/u.test(first.text) &&
+          /^제[ \t]*\d{1,3}회$/u.test(next?.text || '') && last?.text===first.text &&
+          neighboring(first,next) && neighboring(next,last)) {
+        first.text=next.text=last.text=''; i+=2; continue;
+      }
+      if (s.length<12 || s.length>180 || protectedWords.test(first.text) || /\d/u.test(first.text)) continue;
+      let j=i+1;
+      while (j<rows.length && rows[j].text===first.text && neighboring(rows[j-1],rows[j])) j++;
+      if (j-i>=3) {
+        for (let k=i+1;k<j;k++) rows[k].text='';
+        i=j-1;
+      }
+    }
+    trimCyclicEcho(rows);
+    return rows;
+  }
+
   // HWPX uses structured speech, never the annotated lines built for TXT.
   // A missing label is not evidence that two successive cues have one speaker.
   function speechTurns(meeting) {
-    const source=Array.isArray(meeting?.speechRows) ? meeting.speechRows : meeting?.segments;
+    const source=prepareSpeechRows(meeting);
     const turns=[];
     let prior=null;
     for (const row of Array.isArray(source) ? source : []) {
@@ -181,5 +324,5 @@
     files.push(["Contents/section0.xml",enc.encode(section)],["Preview/PrvText.txt",enc.encode(preview)]);
     return zip(files);
   }
-  global.CouncilExports = { minutesHwpx, minutesText, vtt };
+  global.CouncilExports = { minutesHwpx, minutesText, vtt, prepareSpeechRows };
 })(window);

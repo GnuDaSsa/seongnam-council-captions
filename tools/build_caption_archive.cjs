@@ -59,7 +59,9 @@ function officialUrl(value, type, id) {
 function loadExporter() {
   const bundled = path.join(__dirname, 'exports.js');
   const source = fs.existsSync(bundled) ? bundled : path.join(__dirname,'../dist/exports.js');
-  global.window = {};
+  const dist = path.join(__dirname,'../dist');
+  const optional = file => source !== bundled && fs.existsSync(path.join(dist,file)) ? require(path.join(dist,file)) : undefined;
+  global.window = {CouncilLiveSpeaker:optional('live-speaker.js'),CouncilKoreanCorrections:optional('korean-corrections.js')};
   require(source);
   return window.CouncilExports;
 }
@@ -154,7 +156,7 @@ function loadArchive(options, catalog) {
     snapshotSha256:digest(bytes),
   };
   if (mixedCues.size) metadata.mixedCueIds = [...mixedCues].sort();
-  return {metadata,minutes,previous,mixedCues};
+  return {metadata,minutes,previous,mixedCues,members:meeting.members,agenda:meeting.agenda};
 }
 
 function archiveSpeechRows({minutes,mixedCues}) {
@@ -167,18 +169,34 @@ function archiveSpeechRows({minutes,mixedCues}) {
   }
   // A portable archive job may include only this builder and exports.js.
   // Without the policy module do not reconstruct identities from the notes.
+  function plateEvidence(who) {
+    const method = typeof who?.method === 'string' ? who.method : '';
+    if (!who?.name || who.roleOnly || !method.includes('명패') ||
+        /불일치|충돌|미확인|판독 불가|일치하지|명패 없음/u.test(method)) return false;
+    if (method.includes('턴 연속 질의') && !method.includes('명패 일치')) return false;
+    return /명패.*(?:일치|대조|관측 2회 보강)|같은 이름의 명패 관측|같은 의원·직책 명패가 표시/u.test(method);
+  }
+  function confirmedSpeaker(cue) {
+    return cue.speakerConfirmed === true || cue.speaker?.confirmed === true ||
+      cue.speaker?.speakerConfirmed === true || cue.speaker?.source === 'minutes_aligned' || cue.source === 'minutes_aligned';
+  }
   const rows=[];
   for (const cue of minutes.cues) {
     const text=cue.text.trim();
-    if (cue.rejected || cue.flags.some(flag=>flag==='repetition' || flag==='severe_uncertainty') ||
+    const official=cue.source==='minutes_aligned';
+    if ((!official && (cue.rejected || cue.flags.some(flag=>flag==='repetition' || flag==='severe_uncertainty'))) ||
         /^\[(?:음성 (?:재확인|인식 오류)|인식 구간 오류)[^\]]*\]$/u.test(text)) continue;
-    const who=candidate(cue);
+    const confirmed=confirmedSpeaker(cue);
+    const who=confirmed ? cue.speaker : candidate(cue);
     const role=safeTitle(who?.role) ? who.role.trim() : '';
     const rank=role.match(/(?:전문위원|대표이사|담당관|주무관|사무국장|과장|국장|실장|팀장|소장|직원|본부장|부장|원장|센터장|단장|관장|감사관|공보관|소통관)$/u)?.[0];
     const member=/^(?:의원|위원|부?위원장|부?의장)$/u.test(role) && safeTitle(who?.name);
-    rows.push({speaker:member ? who.name.trim()+' '+role : (rank==='사무국장' ? '국장' : rank) ||
-      (/^(?:의사진행자|질의자|답변자)$/u.test(role) ? role : '발언자 미확인'),
-      text,breakBefore:true});
+    const explicit=confirmed && (safeTitle(who) ? who.trim() :
+      [!who?.roleOnly && safeTitle(who?.name) && who.name.trim(),role].filter(Boolean).join(' '));
+    const speaker=explicit || (member && !who.roleOnly ? who.name.trim()+' '+role : (rank==='사무국장' ? '국장' : rank)) ||
+      (/^(?:의사진행자|질의자|답변자)$/u.test(role) ? role : '발언자 미확인');
+    rows.push({speaker,text,breakBefore:true,...(official ? {preserveText:true} : {}),
+      ...(explicit || (member && plateEvidence(who)) ? {preserveSpeaker:true} : {})});
   }
   return rows;
 }
@@ -287,7 +305,8 @@ async function saveArchive(directory, options, catalog) {
   }
   const {minutesText,minutesHwpx} = loadExporter();
   const model = {minutesLines:archiveLines(input),speechRows:archiveSpeechRows(input)};
-  const documents = {txt:Buffer.from(minutesText(model),'utf8'),hwpx:Buffer.from(await minutesHwpx(model).arrayBuffer())};
+  const documents = {txt:Buffer.from(minutesText(model),'utf8'),
+    hwpx:Buffer.from(await minutesHwpx({...model,title:metadata.title,agenda:input.agenda,members:input.members}).arrayBuffer())};
   if (types.some(extension => documents[extension].length > fileLimit)) {
     throw Error('회의록 다운로드 파일의 크기 한도를 넘었습니다. ' + metadata.id);
   }

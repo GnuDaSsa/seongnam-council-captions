@@ -229,12 +229,14 @@
     if (begin < 1 || end <= begin + 1 || lines[1] !== '공유 자막 회의록 초안 · 일부 구간 · 미검토' ||
         !header.includes('원본 영상  ' + meeting.officialPage) || !header.includes('회의일  ' + meeting.date)) return null;
     const rows = [];
+    let captureGap = false;
     for (const line of lines.slice(begin + 1, end)) {
       if (!line) continue;
       const row = /^\[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\] \[발언자 미확인(?: · (역할 후보|후보) ([^\]]+))?\] (.+)$/u.exec(line);
       if (!row) return null;
       const [,kind,label,body] = row;
-      if (body === '[인식 구간 오류 · 원본 청크 전체 재확인 필요]') continue;
+      if (body === '[인식 구간 오류 · 원본 청크 전체 재확인 필요]') { captureGap = true; continue; }
+      const captureSecond = line.slice(1,9).split(':').reduce((sum,value) => sum * 60 + Number(value),0);
       let speaker = '발언자 미확인';
       if (kind === '후보' && /^[가-힣]{2,4} 의원$/u.test(label)) speaker = label + ' (추정)';
       else if (kind === '역할 후보' && /^(?:의원|질의자|답변자|의사진행자)$/u.test(label)) speaker = label;
@@ -242,7 +244,8 @@
         const rank = window.CouncilLiveSpeaker?.captionSpeaker?.({role:label});
         if (rank?.roleOnly) speaker = rank.role;
       }
-      rows.push({speaker, text:body, breakBefore:true});
+      rows.push({speaker, text:body, breakBefore:true, captureSecond, captureGap});
+      captureGap = false;
     }
     return rows.length ? rows : null;
   }
@@ -269,7 +272,7 @@
         if (!files.txt.endsWith('-' + hex + '.txt')) return;
         const speechRows = captureSpeech(meeting, new TextDecoder('utf-8', {fatal:true}).decode(bytes));
         if (!speechRows) return;
-        target.href = URL.createObjectURL(window.CouncilExports.minutesHwpx({speechRows}));
+        target.href = URL.createObjectURL(window.CouncilExports.minutesHwpx({speechRows,title:meeting.title,body:meeting.body,agenda:meeting.agenda}));
         setTimeout(() => URL.revokeObjectURL(target.href), 3000);
       } catch {
         // Keep the published HWPX as the fallback without modifying its link.

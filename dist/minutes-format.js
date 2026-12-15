@@ -59,15 +59,28 @@
     '[음성 인식 반복 오류 · 해당 구간 재확인 필요]', '[인식 구간 오류]',
     '[인식 구간 오류 · 원본 청크 전체 재확인 필요]', '[원문 없음 · 재확인 필요]', '[original text unavailable]'
   ]);
+  // A reviewed identity is independent of reviewed wording. A carried-over
+  // name or a contradictory plate is not direct visual evidence.
+  function plateEvidence(who) {
+    const method = typeof who?.method === 'string' ? who.method : '';
+    if (!who?.name || who.roleOnly || !method.includes('명패') ||
+        /불일치|충돌|미확인|판독 불가|일치하지|명패 없음/u.test(method)) return false;
+    if (method.includes('턴 연속 질의') && !method.includes('명패 일치')) return false;
+    return /명패.*(?:일치|대조|관측 2회 보강)|같은 이름의 명패 관측|같은 의원·직책 명패가 표시/u.test(method);
+  }
+  function confirmedSpeaker(cue) {
+    return cue.speakerConfirmed === true || cue.speaker?.confirmed === true ||
+      cue.speaker?.speakerConfirmed === true || cue.speaker?.source === 'minutes_aligned' || cue.source === 'minutes_aligned';
+  }
   function speechSpeaker(cue, info, candidate, normalize) {
     const manual = String(info.speaker || '').trim();
-    if (manual) return manual;
-    const confirmed = cue.speakerConfirmed || cue.source === 'minutes_aligned';
+    if (manual) return {speaker:manual,preserveSpeaker:true};
+    const confirmed = confirmedSpeaker(cue);
     const mixed = cue.flags?.some(flag => ['mixed','overlap','mixed_speaker','multi_speaker'].includes(flag));
     const who = confirmed ? cue.speaker : mixed ? null : normalize(candidate(cue));
-    if (typeof who === 'string') return who.trim() || '발언자 미확인';
     const name = who?.roleOnly ? '' : String(who?.name || '').trim();
-    return [name, String(who?.role || '').trim()].filter(Boolean).join(' ') || '발언자 미확인';
+    const label = typeof who === 'string' ? who.trim() : [name, String(who?.role || '').trim()].filter(Boolean).join(' ');
+    return {speaker:label || '발언자 미확인',preserveSpeaker:!!label && (confirmed || plateEvidence(who))};
   }
 
   // Use cue data directly. Labels in the TXT/preview model can also occur in actual speech.
@@ -75,32 +88,44 @@
     candidate = cue => cue.speaker, normalize = value => value}) {
     const {cues, gaps = [], nameplates = []} = archive;
     const cuts = nameplates.filter(row => row?.sceneCut === true).map(row => Date.parse(row.capturedAt));
-    const rows = [], seen = new Set();
+    const rows = [], seen = new Map();
     let previousTime = NaN, skipped = false;
     for (const cue of cues) {
       const info = edit(cue) || {};
       const edited = typeof info.text === 'string';
-      const text = String((edited ? info.text : read(cue)) ?? '').trim();
-      if (!text || placeholders.has(text) || (!edited && (!include(cue) || bad(cue))) ||
-          isDuplicate(cue, cues, edited || !!info.speaker || cue.speakerConfirmed, bad)) {
+      const official = cue.source === 'minutes_aligned';
+      const preserveText = edited || info.confirmed === true || official;
+      // Official wording must bypass the ASR display pipeline, as must a
+      // confirmed decision that would otherwise render as a warning.
+      const original = cue.text || cue.rawText || '';
+      let text = String((edited ? info.text : official ? original : read(cue)) ?? '').trim();
+      if (!edited && preserveText && placeholders.has(text)) text = String(original).trim();
+      if (!text || (!edited && (!include(cue) || placeholders.has(text))) || (!preserveText && bad(cue)) ||
+          isDuplicate(cue, cues, preserveText || !!info.speaker || confirmedSpeaker(cue), bad)) {
         skipped = true;
         continue;
       }
-      const speaker = speechSpeaker(cue, info, candidate, normalize);
+      const {speaker,preserveSpeaker} = speechSpeaker(cue, info, candidate, normalize);
       const time = Date.parse(cue.observedAt);
       const observedAt = Number.isFinite(time) ? cue.observedAt : '';
       const start = Number.isFinite(cue.start) ? cue.start : 0;
       const end = Number.isFinite(cue.end) ? cue.end : start;
       const key = JSON.stringify([start,end,observedAt,speaker,text]);
       if (!edited && end > start && seen.has(key)) {
+        // An exact replay can add official evidence without adding speech.
+        const prior = seen.get(key);
+        if (preserveText) prior.preserveText = true;
+        if (preserveSpeaker) prior.preserveSpeaker = true;
         skipped = true;
         continue;
       }
-      seen.add(key);
+      const resetSpeakerContext = gaps.some(gap => Date.parse(gap.start) <= time && (!gap.end || Date.parse(gap.end) > previousTime));
       const breakBefore = skipped || cue.breakBefore === true || cue.sceneCut === true ||
-        cuts.some(cut => cut > previousTime && cut <= time) ||
-        gaps.some(gap => Date.parse(gap.start) <= time && (!gap.end || Date.parse(gap.end) > previousTime));
-      rows.push({speaker,text,start,end,observedAt,breakBefore});
+        cuts.some(cut => cut > previousTime && cut <= time) || resetSpeakerContext;
+      const row = {speaker,text,start,end,observedAt,breakBefore,...(resetSpeakerContext ? {resetSpeakerContext:true} : {}),
+        ...(preserveText ? {preserveText:true} : {}), ...(preserveSpeaker ? {preserveSpeaker:true} : {})};
+      rows.push(row);
+      seen.set(key,row);
       previousTime = time;
       skipped = false;
     }
@@ -173,5 +198,5 @@
     out.push('', '발언 기록', ...rows.map(row => row.prefix + row.text));
     return out;
   }
-  return Object.freeze({bad, initial, tidy, isDuplicate, manuallyChanged, canJoin, lines, speechRows});
+  return Object.freeze({bad, initial, tidy, isDuplicate, manuallyChanged, canJoin, lines, speechRows, speechSpeaker});
 });

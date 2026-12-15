@@ -312,3 +312,24 @@ test('a wide shot cannot turn two different signs into the same speaker',async()
     assert.deepEqual(observation(roster,[reading('김건우')],false,capturedAt).matchedMembers,[]);
   }
 });
+
+test('recognize a narrow cyan divider at 65% only within a blue-framed two-pane broadcast',()=>{
+  for (const width of [640,855,1080]) {
+    const height=Math.round(width*9/16);
+    const frame=({side=true,wide=false,divider=true,end=.81}={})=>({
+      getImageData(left,top,w,h){
+        const data=new Uint8ClampedArray(w*h*4);
+        for(let x=0;x<w;x++)for(let y=0;y<h;y++) {
+          const u=(left+x)/width,v=(top+y)/height;
+          const mark=divider && (wide?u>.56&&u<.73:u>.648&&u<.656) && v>.14 && v<end;
+          const blue=(u<.04||u>.96)&&side;
+          data.set(mark?[14,213,248,255]:blue?[3,56,112,255]:[168,155,157,255],(y*w+x)*4);
+        }
+        return {data};
+      }
+    });
+    assert.equal(splitBorder(frame(),width,height),true);
+    for(const opt of [{divider:false},{wide:true},{side:false},{end:.36}])
+      assert.equal(splitBorder(frame(opt),width,height),false);
+  }
+});

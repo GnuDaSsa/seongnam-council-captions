@@ -64,3 +64,79 @@ assert.equal(speechRows[5].text,'직접 복원한 내용입니다.');
 assert.deepEqual(f.speechRows({archive,read}).map(row=>row.text),[cues[0].text,cues[2].rawText]);
 assert.equal(f.speechRows({archive,read,edit:cue=>cue.id==='b'?{text:'직접 수정한 발언'}:{}})[1].text,'직접 수정한 발언');
 console.log('PASS: HWPX speech preserves literal content and edits, separates cuts, gaps, omitted rows and excludes duplicate or rejected text');
+
+const office={name:'담당자',role:'과장'};
+const roleOnly=who=>who===office ? {roleOnly:true,role:'과장'} : who;
+function protectedRow(override={},info={},options={}){
+  const sample={...make('protection',0,3,'가름하겠습니다.'),speaker,...override};
+  return f.speechRows({archive:{cues:[sample]},edit:()=>info,normalize:roleOnly,...options})[0];
+}
+for(const [cue,info,keepText,keepSpeaker] of [
+  [{},{},false,false],
+  [{rawText:'원래 인식한 내용'}, {},false,false],
+  [{},{text:'직접 고친 발언입니다.'},true,false],
+  [{},{speaker:'직접 지정'},false,true],
+  [{},{kind:'의결',confirmed:true},true,false],
+  [{},{kind:'자료 제출 요청',confirmed:false},false,false],
+  [{speaker:office,speakerConfirmed:true},{},false,true],
+  [{speaker:{...office,confirmed:true},flags:['mixed']},{},false,true],
+  [{source:'minutes_aligned',speaker:'위원장'}, {},true,true],
+  [{source:'minutes_aligned',speaker:null},{},true,false],
+  [{},{text:'직접 고친 발언입니다.',speaker:'과장'},true,true]
+]){
+  const r=protectedRow(cue,info);
+  assert.equal(r.preserveText,keepText || undefined,JSON.stringify([cue,info]));
+  assert.equal(r.preserveSpeaker,keepSpeaker || undefined,JSON.stringify([cue,info]));
+}
+assert.equal(protectedRow({speaker:{...office,confirmed:true},flags:['mixed']}).speaker,'담당자 과장');
+assert.equal(protectedRow({source:'minutes_aligned',flags:['repetition']},{},{read:f.initial}).text,'가름하겠습니다.');
+assert.equal(protectedRow({flags:['repetition']},{kind:'의결',confirmed:true},{read:f.initial}).text,'가름하겠습니다.');
+assert.equal(protectedRow({flags:['repetition']},{speaker:'의원'}),undefined);
+assert.equal(protectedRow({},{kind:'의결',confirmed:true},{include:()=>false}),undefined);
+assert.equal(protectedRow({},{text:''}),undefined);
+for(const [method,keep] of [
+  ['지속된 단독 명패와 위원회 심사·예산 질의 문맥 일치 (추정)',true],
+  ['지속된 분할 화면 의원 명패와 구체적인 사업 질의·직후 답변 대조 (추정)',true],
+  ['위원장 호명 기반 질의 턴 · 질의 표현 일치 · 명패 일치 (원음 확인 필요)',true],
+  ['명패 시각 대응 관측과 의원이름 일치 (단일 화면, 수동 확인 필요)',true],
+  ['영상 명패 직접 대조',true],
+  ['단독 화면 명패·DB 대조 기반 질의 턴 · 턴 연속 질의 (원음 확인 필요)',false],
+  ['명패 시각 대응 관측과 의원이름 불일치 (단일 화면, 수동 확인 필요)',false],
+  ['위원장 호명 기반 질의 턴',false],['명패 없음',false]
+]){
+  const s={...speaker,method};
+  const row=protectedRow({speaker:s});
+  assert.equal(row.preserveSpeaker,keep || undefined,method);
+  assert.equal(row.preserveText,undefined);
+  assert.equal(protectedRow({speaker:{...s,roleOnly:true}}).preserveSpeaker,undefined);
+  assert.equal(protectedRow({speaker:s},{},{candidate:()=>null}).preserveSpeaker,undefined);
+}
+console.log('PASS: explicit text, official records, speaker approvals and direct visual evidence are protected independently');
+
+// Exercise the standalone archive fallback in memory, without opening or creating files.
+const portable={exports:{}};
+const builder=require.resolve('./build_caption_archive.cjs');
+require('node:vm').runInNewContext(require('node:fs').readFileSync(builder,'utf8'),{
+  module:portable,__dirname,require:name=>name==='node:fs' ? {existsSync:()=>false} : require(name)
+});
+for (const {archiveSpeechRows} of [portable.exports,require(builder)]) {
+  const list=[
+    {...make('r1',0,1,'첫 번째'),speaker:office},
+    {...make('r2',1,2,'공식 기록'),source:'minutes_aligned',speaker:'위원장',flags:['repetition']},
+    {...make('r3',2,3,'직책 확인'),speakerConfirmed:true,speaker:office,flags:['mixed']},
+    {...make('r4',3,4,'질의합니다.'),speaker:{...speaker,method:'단독 화면 명패·DB 대조 기반 질의 턴 · 질의 표현 일치'}},
+    {...make('r5',4,5,'질의합니다.'),speaker:{...speaker,method:'명패 시각 대응 관측과 의원이름 불일치'}},
+    {...make('r6',5,6,'생략합니다.'),speaker,flags:['repetition']}
+  ];
+  const rows=archiveSpeechRows({minutes:{cues:list},mixedCues:new Set()});
+  assert.deepEqual(Array.from(rows,r=>[r.speaker,!!r.preserveText,!!r.preserveSpeaker]),[
+    ['과장',false,false],['위원장',true,true],['담당자 과장',false,true],
+    ['김건우 의원',false,true],['김건우 의원',false,false]
+  ]);
+}
+console.log('PASS: archive and standalone exports honor official text and direct speaker proof');
+const same={...make('first',1,3,'같은 구간입니다.'),speaker};
+const overlap=f.speechRows({archive:{cues:[same,{...same,id:'again',source:'minutes_aligned'}]}});
+assert.equal(overlap.length,1);
+assert.ok(overlap[0].preserveText && overlap[0].preserveSpeaker);
+assert.equal(f.speechRows({archive:{cues:[same,{...same,id:'manual'}]},edit:cue=>cue.id==='manual'?{text:same.text}:{}}).length,2);

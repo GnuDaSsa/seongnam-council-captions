@@ -370,12 +370,17 @@
   function save(hwpx) {
     if (!archive?.cues.length || !meeting) return;
     const m = model();
-    if (hwpx) m.speechRows = window.CouncilMinutesFormat.speechRows({
-      archive:personalArchive || archive, read, edit:speechEdit,
-      include:cue=>!personalArchive || personalArchive.includeLegacyDrafts || !preliminary(cue),
-      candidate:cue=>sharedFields ? sharedFields.get(String(cue.id))?.guess : cue.speaker,
-      normalize:window.CouncilLiveSpeaker?.captionSpeaker
-    });
+    if (hwpx) {
+      m.members = meeting.members;
+      m.title = meeting.title;
+      m.agenda = meeting.agenda;
+      m.speechRows = window.CouncilMinutesFormat.speechRows({
+        archive:personalArchive || archive, read, edit:speechEdit,
+        include:cue=>!personalArchive || personalArchive.includeLegacyDrafts || !preliminary(cue),
+        candidate:cue=>sharedFields ? sharedFields.get(String(cue.id))?.guess : cue.speaker,
+        normalize:window.CouncilLiveSpeaker?.captionSpeaker
+      });
+    }
     const blob = hwpx ? CouncilExports.minutesHwpx(m) : new Blob([CouncilExports.minutesText(m)],{type:'text/plain;charset=utf-8'});
     const url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = `${meeting.title}_회의록초안.${hwpx ? 'hwpx' : 'txt'}`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 3000);
   }

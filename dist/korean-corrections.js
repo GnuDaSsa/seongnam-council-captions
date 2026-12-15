@@ -114,6 +114,51 @@
       .replace(/(?<![\p{L}\p{N}_"'‘“])행정사무처리상황[ \t]*(?:청치권|정직권)(?=을[ \t]+(?:일괄[ \t]*)?상정(?:합니다|하겠습니다|하였|했|할))/gu, '행정사무처리상황 청취 건');
   }
 
+  // Keep the staff references, amounts and times as heard. A common noun
+  // is corrected only as part of the corresponding committee formula.
+  function correctHearingTerms(text, options) {
+    if (spellingDiscussion.test(text) || /["'‘’“”「」『』]|인용/u.test(text)) return text;
+    let value=text
+      .replace(/((?:의원|위원)님?[,， \t]+)(?:(?:의원|위원)[,， \t]+)?지리(?=하십시오(?:[.。!！]|$)|해[ \t]*주(?:십시오|시기[ \t]+바랍니다)(?:[.。!！]|$))/gu,'$1질의')
+      .replace(/(이상으로[ \t]+)지리(?=를[ \t]+마치겠습니다(?:[.。!！]|$))/gu,'$1질의')
+      .replace(/(?<![가-힣])정해(?=를[ \t]+선포(?:합니다|하겠습니다)(?:[.。!！]|$))/gu,'정회')
+      .replace(/(?<![A-Za-z])(?:AI[,，][ \t]*){0,4}AI[,，]?[ \t]*반도책과(?=장|[ \t]|[.,]|$)/gu,'AI반도체과')
+      .replace(/(다음[ \t]+)반도책과[ \t]+(?=AI반도체과[ \t]+질의)/gu,'$1')
+      .replace(/태크아트(?=가|로|의|를|[ \t]+페스티벌)/gu,'테크아트')
+      .replace(/(양보다[ \t]+)지레의(?=[ \t]+신경을[ \t]+써)/gu,'$1질에')
+      .replace(/(?<![가-힣])포롬(?=은[ \t]+각국|[ \t]+개최)/gu,'포럼')
+      .replace(/(교통[ \t]*)포롬(?=[ \t]+개최)/gu,'$1포럼')
+      .replace(/(회의(?:가|를)[ \t]+)속계(?=되|된|하|했)/gu,'$1속개')
+      .replace(/(?<![가-힣])메몰(?=되면[ \t]+안[ \t]+돼)/gu,'매몰')
+      .replace(/(?<![가-힣])개발[ \t]+도산국(?=에|을|의|이|과|[ \t]|[.,]|$)/gu,'개발도상국');
+    // The same excerpt can supply an unambiguous spelling for a repeated
+    // event name. A standalone probable acronym is insufficient evidence.
+    if (/\bU\.?[ \t]*N\.?[ \t]*포럼/u.test(value))
+      value=value.replace(/(\bU\.?[ \t]*N\.?[ \t]*)프로농(?=[ \t]+(?:예산|개최))/gu,'$1포럼');
+    if (options?.industryAgenda) value=value.replace(/(?<![가-힣])택가트(?=[ \t]+페스티벌)/gu,'테크아트');
+    if (options?.budgetReview) {
+      value=value
+        .replace(/(예산|전액)사감(?=내용|되|된|한|했|으로|을|[ \t]|[.,]|$)/gu,'$1 삭감')
+        .replace(/(예산(?:을|이|의)?[ \t]+|전액[ \t]+)사감(?=하|되|된|내역|내용|요청|으로|한|했|[ \t]+(?:요청|여부|대상|의견|사유))/gu,'$1삭감')
+        .replace(/((?:\d[\d,]*[ \t]*(?:[억만천백조]?[ \t]*원)?|[억만천백조][ \t]*원|(?:의원|위원)님의)[ \t]+)사감(?=[ \t]+요청(?:하|했|을|드|이|[ \t]+발언))/gu,'$1삭감');
+      if (!/(?:개인적|기숙사|생활관|사감[ \t]*(?:교사|선생|님)|악감정)/u.test(value)) {
+        if (/사감[ \t]+요청[^.!?]{0,20}반대[ \t]*의견/u.test(value))
+          value=value.replace(/(?<![가-힣])사감(?=[ \t]+요청(?:했|을))/gu,'삭감');
+        if (/사감[ \t]+이야기[^.!?]*사감할[ \t]+수/u.test(value))
+          value=value.replace(/(?<![가-힣])사감(?=[ \t]+이야기|할[ \t]+수|이[ \t]+됩)/gu,'삭감');
+      }
+      if (/(?:본[ \t]*의원|의원님들|위원님들)/u.test(value) && /위원장님?이?[ \t]+(?:참조|참고)/u.test(value))
+        value=value.replace(/(?<![가-힣])개수조정(?=[ \t]+때[ \t]+(?:우리|위원장님))/gu,'계수조정');
+      // Do not change the count of physical items into a budget hearing.
+      value=value.replace(/(?<![가-힣])개수조정(?=할[ \t]+때|[ \t]+과정에서)/gu,
+        (phrase,offset,source)=> /(?:예결위?|예산안?|삭감|계수)(?:이|가|을|를)?(?:[ \t]+끝나고|[ \t]+요청하겠습니다\.)?[ \t]+$/u.test(source.slice(Math.max(0,offset-28),offset)) ?
+          '계수조정' : phrase);
+    }
+    if (options?.industryAgenda) value=value.replace(/(?<![가-힣])미대산업가가(?=[ \t]+자꾸)/gu,'미래산업과가')
+      .replace(/(?<![가-힣])미래산업가(?=가[ \t]+(?:왜[ \t]+필요|해야[ \t]+할[ \t]+역할|\d+여?억|정말)|는[ \t]+(?:무슨[ \t]+일을|자꾸)|[ \t]+어떤[ \t]+업무)/gu,'미래산업과');
+    return value;
+  }
+
   function captureTime(value) {
     if (typeof value === 'number') return value;
     return typeof value === 'string' ? Date.parse(value) : NaN;
@@ -124,6 +169,9 @@
     const staff = meeting?.staffRoster;
     const excludeNames = Array.isArray(staff) ? staff.map(row => row?.name).filter(Boolean) : [];
     const options = {members, excludeNames, preferredNames: []};
+    const agenda=[meeting?.title,meeting?.body,...(Array.isArray(meeting?.agenda)?meeting.agenda:[])].join(' ').replace(/\s/g,'');
+    if (/예산결산특별위원회|추가경정예산안|예산안종합심사/u.test(agenda)) options.budgetReview=true;
+    if (/AI혁신국|미래산업과/u.test(agenda)) options.industryAgenda=true;
     if (!Array.isArray(members) || !members.length || !Array.isArray(observations) || !observations.length ||
         cue?.capture === 'tab') return options;
 
@@ -183,7 +231,7 @@
     }
     result += original.slice(cursor);
     result = correctAgendaWording(correctReportedTerms(correctIndustryAgency(correctDepartment(correctOfficialInquiry(correctCompletion(result))))));
-    result = correctCommitteeTerms(result);
+    result = correctHearingTerms(correctCommitteeTerms(result),options);
     const changed = result !== original;
     if (Array.isArray(options?.members) && options.members.length) {
       const nameCorrection = getNameCorrection();

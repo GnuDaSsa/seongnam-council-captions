@@ -168,7 +168,22 @@
       }
       if (hits>=Math.ceil(length/3)*0.76) return true;
     }
-    return false;
+    // The wide committee view has a cyan separator near 65% of the image
+    // and a dark blue frame on both sides. A single vertical edge inside
+    // the room, or an all-blue screen, must not count as a split.
+    if (width<320 || height<180) return false;
+    const y0=Math.round(height*.17), n=Math.round(height*.60);
+    const ratio=(fraction,test)=>{
+      const strip=context.getImageData(Math.round(width*fraction),y0,1,n).data;
+      let count=0;
+      for (let i=0;i<n*4;i+=12) if (test(strip[i],strip[i+1],strip[i+2])) count++;
+      return count/Math.ceil(n/3);
+    };
+    const cyan=(r,g,b)=>g>125 && g>r+80 && b>r+100 && b>=g-8;
+    const blue=(r,g,b)=>b>r+45 && b>g+14;
+    return (ratio(.650,cyan)>=.70 || ratio(.652,cyan)>=.70) &&
+      ratio(.635,cyan)<.30 && ratio(.674,cyan)<.30 &&
+      ratio(.02,blue)>=.75 && ratio(.98,blue)>=.75;
   }
 
   // Find light lettering surrounded by a dark desk sign. Only the lower part
