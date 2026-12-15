@@ -54,6 +54,59 @@
     return text !== original || !!info.speaker || !!info.confirmed || (!!info.kind && info.kind !== '일반 발언');
   }
 
+  const placeholders = new Set([
+    '[음성 재확인]', '[음성 재확인 필요]', '[음성 인식 오류 · 원음 재확인 필요]',
+    '[음성 인식 반복 오류 · 해당 구간 재확인 필요]', '[인식 구간 오류]',
+    '[인식 구간 오류 · 원본 청크 전체 재확인 필요]', '[원문 없음 · 재확인 필요]', '[original text unavailable]'
+  ]);
+  function speechSpeaker(cue, info, candidate, normalize) {
+    const manual = String(info.speaker || '').trim();
+    if (manual) return manual;
+    const confirmed = cue.speakerConfirmed || cue.source === 'minutes_aligned';
+    const mixed = cue.flags?.some(flag => ['mixed','overlap','mixed_speaker','multi_speaker'].includes(flag));
+    const who = confirmed ? cue.speaker : mixed ? null : normalize(candidate(cue));
+    if (typeof who === 'string') return who.trim() || '발언자 미확인';
+    const name = who?.roleOnly ? '' : String(who?.name || '').trim();
+    return [name, String(who?.role || '').trim()].filter(Boolean).join(' ') || '발언자 미확인';
+  }
+
+  // Use cue data directly. Labels in the TXT/preview model can also occur in actual speech.
+  function speechRows({archive, read = cue => cue.text, edit = () => ({}), include = () => true,
+    candidate = cue => cue.speaker, normalize = value => value}) {
+    const {cues, gaps = [], nameplates = []} = archive;
+    const cuts = nameplates.filter(row => row?.sceneCut === true).map(row => Date.parse(row.capturedAt));
+    const rows = [], seen = new Set();
+    let previousTime = NaN, skipped = false;
+    for (const cue of cues) {
+      const info = edit(cue) || {};
+      const edited = typeof info.text === 'string';
+      const text = String((edited ? info.text : read(cue)) ?? '').trim();
+      if (!text || placeholders.has(text) || (!edited && (!include(cue) || bad(cue))) ||
+          isDuplicate(cue, cues, edited || !!info.speaker || cue.speakerConfirmed, bad)) {
+        skipped = true;
+        continue;
+      }
+      const speaker = speechSpeaker(cue, info, candidate, normalize);
+      const time = Date.parse(cue.observedAt);
+      const observedAt = Number.isFinite(time) ? cue.observedAt : '';
+      const start = Number.isFinite(cue.start) ? cue.start : 0;
+      const end = Number.isFinite(cue.end) ? cue.end : start;
+      const key = JSON.stringify([start,end,observedAt,speaker,text]);
+      if (!edited && end > start && seen.has(key)) {
+        skipped = true;
+        continue;
+      }
+      seen.add(key);
+      const breakBefore = skipped || cue.breakBefore === true || cue.sceneCut === true ||
+        cuts.some(cut => cut > previousTime && cut <= time) ||
+        gaps.some(gap => Date.parse(gap.start) <= time && (!gap.end || Date.parse(gap.end) > previousTime));
+      rows.push({speaker,text,start,end,observedAt,breakBefore});
+      previousTime = time;
+      skipped = false;
+    }
+    return rows;
+  }
+
   function canJoin(previous, next, gaps) {
     const first = previous.cue, second = next.cue;
     if (!previous.speaker || previous.speaker !== next.speaker) return false;
@@ -120,5 +173,5 @@
     out.push('', '발언 기록', ...rows.map(row => row.prefix + row.text));
     return out;
   }
-  return Object.freeze({bad, initial, tidy, isDuplicate, manuallyChanged, canJoin, lines});
+  return Object.freeze({bad, initial, tidy, isDuplicate, manuallyChanged, canJoin, lines, speechRows});
 });

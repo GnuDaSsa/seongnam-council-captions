@@ -157,6 +157,32 @@ function loadArchive(options, catalog) {
   return {metadata,minutes,previous,mixedCues};
 }
 
+function archiveSpeechRows({minutes,mixedCues}) {
+  const candidate=cue=>mixed(cue,mixedCues) || cue.flags.some(flag=>reviewFlags.has(flag)) ? null : cue.speaker;
+  const dist=path.join(__dirname,'../dist');
+  if (fs.existsSync(path.join(dist,'minutes-format.js')) && fs.existsSync(path.join(dist,'live-speaker.js'))) {
+    const {speechRows}=require(path.join(dist,'minutes-format.js'));
+    const {captionSpeaker}=require(path.join(dist,'live-speaker.js'));
+    return speechRows({archive:minutes,candidate,normalize:captionSpeaker});
+  }
+  // A portable archive job may include only this builder and exports.js.
+  // Without the policy module do not reconstruct identities from the notes.
+  const rows=[];
+  for (const cue of minutes.cues) {
+    const text=cue.text.trim();
+    if (cue.rejected || cue.flags.some(flag=>flag==='repetition' || flag==='severe_uncertainty') ||
+        /^\[(?:음성 (?:재확인|인식 오류)|인식 구간 오류)[^\]]*\]$/u.test(text)) continue;
+    const who=candidate(cue);
+    const role=safeTitle(who?.role) ? who.role.trim() : '';
+    const rank=role.match(/(?:전문위원|대표이사|담당관|주무관|사무국장|과장|국장|실장|팀장|소장|직원|본부장|부장|원장|센터장|단장|관장|감사관|공보관|소통관)$/u)?.[0];
+    const member=/^(?:의원|위원|부?위원장|부?의장)$/u.test(role) && safeTitle(who?.name);
+    rows.push({speaker:member ? who.name.trim()+' '+role : (rank==='사무국장' ? '국장' : rank) ||
+      (/^(?:의사진행자|질의자|답변자)$/u.test(role) ? role : '발언자 미확인'),
+      text,breakBefore:true});
+  }
+  return rows;
+}
+
 function archiveLines({metadata,minutes,mixedCues}) {
   const lines = [
     metadata.title, 'AI 생성 회의록 초안 · 미검토',
@@ -260,7 +286,7 @@ async function saveArchive(directory, options, catalog) {
     return catalog;
   }
   const {minutesText,minutesHwpx} = loadExporter();
-  const model = {minutesLines:archiveLines(input)};
+  const model = {minutesLines:archiveLines(input),speechRows:archiveSpeechRows(input)};
   const documents = {txt:Buffer.from(minutesText(model),'utf8'),hwpx:Buffer.from(await minutesHwpx(model).arrayBuffer())};
   if (types.some(extension => documents[extension].length > fileLimit)) {
     throw Error('회의록 다운로드 파일의 크기 한도를 넘었습니다. ' + metadata.id);
@@ -310,4 +336,5 @@ async function main() {
   }
 }
 
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+if (require.main===module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
+module.exports={archiveSpeechRows};

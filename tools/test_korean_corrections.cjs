@@ -124,6 +124,29 @@ for (const [input,expected] of reportCases) assert.equal(result(input),expected)
 for (const input of ['먼저 지리를 설명해 주셨어요.', '“용정률”을 600%라고 읽었습니다.', '테크놀베리라는 표기']) {
   assert.equal(result(input),input);
 }
+// Agenda announcements in official VOD 5443 and 5548. Preserve the raw text
+// and leave descriptions, quoted spellings and other uses of "기획" alone.
+for (const [heard,expected] of [
+  ['다음은 성남산업진흥원소관 2026년도 행정사무처리상황정직권을 상정합니다.',
+    '다음은 성남산업진흥원 소관 2026년도 행정사무처리상황 청취 건을 상정합니다.'],
+  ['2027년도 행정사무처리상황 청치권을 상정하겠습니다.',
+    '2027년도 행정사무처리상황 청취 건을 상정하겠습니다.'],
+  ['2026년도 행정사무감사기획 변경의권은 원한 가결되었습니다.',
+    '2026년도 행정사무감사계획 변경의 건은 원안 가결되었습니다.'],
+  ['없으시면 2026년도 행정사무감사기획 변경의권을 배부해 드린 자료대로',
+    '없으시면 2026년도 행정사무감사계획 변경의 건을 배부해 드린 자료대로']
+]) {
+  const raw={text:heard};
+  assert.equal(format.initial(raw),expected);
+  assert.equal(result(expected),expected);
+  assert.equal(raw.text,heard);
+}
+for (const input of ['정직권을 상정합니다.', '행정사무처리상황 정직권을 논의합니다.',
+  '2026년도 행정사무감사기획 변경을 검토합니다.',
+  '“행정사무처리상황 정직권을 상정합니다.”라는 문구', '행정사무처리상황 정직권을 상정합니다. 오타입니다.',
+  '산업진흥원소관이라는 표기', '원한 관계는 가결과 무관합니다.', '원한 가결이라는 발음']) {
+  assert.equal(result(input),input);
+}
 const agendaCue = {text:'자원순환과 소간 2026년도 제3의 추가경정예산안 및 2026년도 행정사무처리상황청치권을 일괄상정합니다.'};
 assert.equal(format.initial(agendaCue),
   '자원순환과 소관 2026년도 제3회 추가경정예산안 및 2026년도 행정사무처리상황 청취 건을 일괄상정합니다.');

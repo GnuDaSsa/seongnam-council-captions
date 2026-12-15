@@ -68,6 +68,7 @@ context.window.CouncilNameCorrection = {correct(text, members, options) {
   return nameEngine.correct(text,members,options);
 }};
 context.window.CouncilLiveSpeaker = require('../dist/live-speaker.js');
+context.window.CouncilMinutesFormat = require('../dist/minutes-format.js');
 const officialVod='https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5403';
 const priorSpeech={vodId:'5403',sourceUrl:officialVod,registeredOn:'2026-07-07',position:7229};
 const {registeredVodHref}=context.window.CouncilLiveSpeaker;
@@ -107,7 +108,37 @@ function chooseTrack(value) {
   assert.equal(new URL(location.href).searchParams.get('view'),value==='shared' ? 'shared' : null);
 }
 const latestCaptionSpeaker = () => el('live-captions').children.findLast(line=>line.dataset?.liveCue)?.children[1].children[0].textContent;
+async function archiveDownload() {
+  const who = {name:'직원이름',role:'자원순환과장'};
+  const data = {meeting:{...meeting('2895'),status:'ended',lastCapturedAt:'2026-12-15T01:00:00Z'},minutes:{cues:[
+    {start:0,end:3,speaker:who,text:'수집 시각: 검토 필요 <안건> & 원문',rawText:'기계 인식 원문',flags:['number']},
+    {start:3,end:4,text:'[음성 재확인]'},
+    {start:4,end:7,speaker:who,speakerConfirmed:true,text:'두 번째 발언',flags:['low_confidence']},
+    {start:7,end:10,speaker:who,text:'세 번째 발언',flags:['mixed']}
+  ]}};
+  const list = new Element(), downloads = [];
+  const page = {document:{getElementById:id=>id==='archive-library-list' ? list : new Element(),
+    createElement:()=>Object.assign(new Element(),{remove(){}}),body:new Element(),addEventListener(){}},
+    fetch:async()=>response(data),window:{},setTimeout(){},URL:{createObjectURL(){return 'mock';}},Blob,Intl};
+  vm.runInNewContext(fs.readFileSync('dist/archive-library.js','utf8'),page);
+  Object.assign(page.window,{CouncilLiveSpeaker:require('../dist/live-speaker.js'),
+    CouncilMinutesFormat:context.window.CouncilMinutesFormat,CouncilExports:{
+      minutesHwpx(model){downloads.push(model); return new Blob(['fake']);},
+      minutesText(model){downloads.push(model); return 'TXT';}
+    }});
+  for (const archiveKind of ['hwpx','txt']) {
+    await list.handlers.click({target:{closest:()=>({dataset:{archiveId:'2895',archiveKind}})}});
+  }
+  const [hwpx,txt] = downloads;
+  assert.deepEqual(hwpx.minutesLines,txt.minutesLines);
+  assert.match(txt.minutesLines.join('\n'),/기계 인식 원문/);
+  assert.ok(!('speechRows' in txt));
+  assert.deepEqual(Array.from(hwpx.speechRows,row=>row.speaker),['과장','직원이름 자원순환과장','발언자 미확인']);
+  assert.equal(hwpx.speechRows[0].text,data.minutes.cues[0].text);
+  assert.equal(hwpx.speechRows[1].breakBefore,true);
+}
 async function run() {
+  await archiveDownload();
   const markup = fs.readFileSync('dist/index.html','utf8');
   for (const id of removedIds) assert.ok(!markup.includes(`id="${id}"`),`${id} is absent from the live UI`);
   assert.match(markup,/<section class="caption-panel" aria-label="실시간 자막">/);
@@ -148,6 +179,8 @@ async function run() {
   assert.match(context.exported.segments[0].text,/검토 필요: 숫자 확인, 이름 확인/);
   assert.match(context.exported.segments[0].text,/인식 원문: 원문/);
   assert.equal(context.exported.segments[0].end,2);
+  assert.equal(context.exported.speechRows[0].speaker,'발언자 미확인');
+  assert.equal(context.exported.speechRows[0].text,'새 회의');
   const next=[...timers.entries()].find(([,t])=>t.delay===3000); timers.delete(next[0]); next[1].fn();
   const noisy=feed('2852','-그러니까요.'.repeat(41)); noisy.cues[0].rawText=noisy.cues[0].text;
   pending.shift().resolve(response(noisy)); await settle();
@@ -155,6 +188,7 @@ async function run() {
   el('live-save').onclick();
   assert.match(context.exported.segments[0].text,/재확인 필요/);
   assert.doesNotMatch(context.exported.segments[0].text,/그러니까요/);
+  assert.equal(context.exported.speechRows.length,0);
   for (const [id,timer] of [...timers.entries()].filter(([,t])=>t.delay===3000)) { timers.delete(id); timer.fn(); }
   const publicCue=require('./garum_public_fixture.json').find(item=>item.meetingId==='2852').text;
   const observed=feed('2852',publicCue); observed.cues[0].rawText=publicCue; observed.cues[0].flags=[];
@@ -202,6 +236,7 @@ async function run() {
   el('live-save').onclick();
   assert.equal(context.exported.segments.length,1);
   assert.equal(context.exported.segments[0].speaker,'정연화 위원 · 추정');
+  assert.equal(context.exported.speechRows[0].speaker,'정연화 위원');
   for (const [id,timer] of [...timers.entries()].filter(([,t])=>t.delay===3000)) { timers.delete(id); timer.fn(); }
   const changedSpeaker=feed('2852','발언 내용');
   changedSpeaker.cues[0].speaker={name:'김정아',role:'과장',confidence:'medium',method:'self_intro',evidence:['x'],
@@ -211,6 +246,7 @@ async function run() {
   assert.doesNotMatch(el('live-captions').allText,/김정아|실명 미확인/);
   el('live-save').onclick();
   assert.equal(context.exported.segments[0].speaker,'과장');
+  assert.equal(context.exported.speechRows[0].speaker,'과장');
   assert.doesNotMatch(el('live-captions').allText,/정연화/);
   assert.doesNotMatch(el('live-captions').allText,/발언자 근거 영상/);
   for (const [id,timer] of [...timers.entries()].filter(([,t])=>t.delay===3000)) { timers.delete(id); timer.fn(); }
@@ -271,6 +307,7 @@ async function run() {
   assert.match(el('live-captions').allText,/박정민 의원 · 자기소개 단서 · 추정/);
   el('live-save').onclick();
   assert.equal(context.exported.segments[0].speaker,'박정민 의원 · 자기소개 단서 · 추정');
+  assert.equal(context.exported.speechRows[0].speaker,'박정민 의원');
   localOptions.onEnd('영상 소리가 끊겼습니다.');
   assert.equal(el('capture-start').hidden,false,'a terminal embedded capture error exposes the connection action');
   assert.match(el('caption-status').textContent,/영상 소리가 끊겼습니다/);
@@ -305,6 +342,7 @@ async function run() {
   assert.match(latestCaptionSpeaker(),/조우현 의원.*추정/);
   el('live-save').onclick();
   assert.match(context.exported.segments.at(-1).speaker,/조우현 의원.*추정/);
+  assert.equal(context.exported.speechRows.at(-2).breakBefore,true);
   const endedTab = localOptions;
   chooseTrack('shared');
   endedTab.onCue({text:'늦게 도착한 탭 발언',start:2,end:3,observedAt:Date.now()});
@@ -335,10 +373,10 @@ async function run() {
   chooseTrack('shared');
   el('live-history-first').handlers.click();
   const earlierMinutes=pending.findLast(item=>item.url.includes('minutes?meetingId=2852'));
-  earlierMinutes.resolve(response({meetingId:'2852',cues:[
+  earlierMinutes.resolve(response({meetingId:'2852',gaps:[{start:'2026-12-15T00:00:10Z',end:'2026-12-15T00:00:11Z'}],cues:[
     {id:'earlier-call',start:2,end:6,text:'조우현 의원님 질의해 주십시오.'},
-    {id:'earlier-intro',start:6,end:10,text:'조우현 의원입니다. 과장님, 예산 내역을 설명해 주세요.'},
-    {id:'stale-label',start:11,end:12,text:'옛 원문 발언',speaker:{name:'옛이름',role:'의원'}}
+    {id:'earlier-intro',start:6,end:10,observedAt:'2026-12-15T00:00:06Z',text:'조우현 의원입니다. 과장님, 예산 내역을 설명해 주세요.'},
+    {id:'stale-label',start:11,end:12,observedAt:'2026-12-15T00:00:11Z',text:'옛 원문 발언',speaker:{name:'옛이름',role:'의원'}}
   ]}));
   await settle();
   const earlierNameplates=pending.findLast(item=>item.url.includes('nameplates?meetingId=2852'));
@@ -347,6 +385,8 @@ async function run() {
   await settle();
   assert.match(el('live-captions').allText,/조우현 의원.*추정/);
   assert.doesNotMatch(el('live-captions').allText,/옛이름/);
+  el('live-save').onclick();
+  assert.equal(context.exported.speechRows.find(row=>row.text==='옛 원문 발언').breakBefore,true);
   pending.splice(pending.indexOf(earlierMinutes),1);
   pending.splice(pending.indexOf(earlierNameplates),1);
   el('live-history-latest').handlers.click();
@@ -433,7 +473,6 @@ async function run() {
   const saved = new Map();
   const storage = {getItem:key=>saved.get(key) ?? null,setItem:(key,value)=>saved.set(key,value)};
   context.localStorage = context.window.localStorage = storage;
-  context.window.CouncilMinutesFormat = require('../dist/minutes-format.js');
   context.window.CouncilNameplateReview = require('../dist/nameplate-review.js');
   context.CouncilExports.minutesText = data=>{ context.exported=data; return (data.minutesLines || data.segments.map(segment=>segment.text)).join('\n'); };
   context.window.CouncilLiveSpeaker = {attribute() { return {}; }};
@@ -502,12 +541,16 @@ async function run() {
   el('live-save').onclick();
   assert.equal(context.exported.segments.length,1);
   assert.ok(context.exported.segments[0].text.includes(cleanName));
+  assert.equal(context.exported.speechRows.at(-1).text,cleanName);
+  assert.ok(!context.exported.speechRows.some(row=>row.text.includes('이전 경량 오류')));
   assert.ok(context.exported.segments[0].text.includes(`인식 원문: ${rawName}`));
   el('local-save-txt').onclick();
+  assert.ok(!('speechRows' in context.exported));
   assert.equal(context.exported.segments.length,1);
   assert.ok(context.exported.segments[0].text.includes(cleanName));
   el('minutes-hwpx').onclick();
   assert.ok(context.exported.minutesLines.join('\n').includes(cleanName));
+  assert.deepEqual(Array.from(context.exported.speechRows,row=>row.text),['담당자가 정정한 이전 발언',cleanName]);
   const optIn = el('live-include-legacy-drafts');
   optIn.checked = true; optIn.handlers.change();
   assert.match(el('live-captions').allText,/이전 경량 오류.*이전 빠른 자막/);
@@ -531,7 +574,11 @@ async function run() {
   assert.doesNotMatch(el('minutes-preview').textContent,/빠른 전사/);
   el('minutes-hwpx').onclick();
   assert.ok(context.exported.minutesLines.join('\n').includes(manual));
+  assert.equal(context.exported.speechRows.at(-1).text,manual);
+  el('live-save').onclick();
+  assert.equal(context.exported.speechRows.at(-1).text,manual);
   el('minutes-txt').onclick();
+  assert.ok(!('speechRows' in context.exported));
   assert.ok(context.exported.minutesLines.join('\n').includes(manual));
   assert.doesNotMatch(context.exported.minutesLines.join('\n'),/이전 경량 오류|이전 속기 오류/);
   assert.deepEqual(JSON.parse(saved.get(savedRecordKey)).cues.slice(0,2).map(item=>item.text),oldCues.map(item=>item.text));
@@ -711,6 +758,7 @@ async function run() {
   assert.match(sharedCard.allText,/담당자 편집됨/);
   el('minutes-hwpx').onclick();
   assert.ok(context.exported.minutesLines.join('\n').includes(manual));
+  assert.equal(context.exported.speechRows[0].text,manual);
   scheduleData = {...scheduleData,meetings:[{...official,members:['김옥수','정연화']},four[1],four[2]]};
   await refresh();
   assert.ok(!el('live-captions').allText.includes(cleanName),'shared captions update when the active meeting roster changes');
@@ -864,6 +912,8 @@ async function run() {
     el('live-save').onclick();
     assert.doesNotMatch(context.exported.segments[1].speaker,/이군수/);
     assert.equal(context.exported.segments[3].speaker,'직접 확인 · 확인');
+    assert.equal(context.exported.speechRows[2].speaker,'이군수 의원');
+    assert.equal(context.exported.speechRows[3].speaker,'직접 확인');
   }
   console.log('PASS: player and tab speaker attribution, roster refresh, shared archive, name cleanup, verified OCR, raw evidence, manual minutes edits and exports');
 }

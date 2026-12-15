@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 from urllib.request import urlopen as real_urlopen
 from zipfile import ZipFile
+from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT.parent
@@ -90,8 +91,13 @@ class ArchiveTests(unittest.TestCase):
                 self.assertIsNone(hwpx.testzip())
                 self.assertIn('Contents/section0.xml', hwpx.namelist())
                 contents = hwpx.read('Contents/section0.xml').decode('utf-8')
-                self.assertIn(self.minutes['cues'][0]['id'], contents)
-                self.assertIn(self.minutes['cues'][-1]['id'], contents)
+                plain = ''.join(''.join(ET.fromstring(contents).itertext()).split())
+                kept = [c for c in self.minutes['cues'] if not c.get('rejected') and c['text'].strip()
+                        and not c['text'].startswith('[') and not {'repetition', 'severe_uncertainty'}.intersection(c['flags'])]
+                for cue in (kept[0], kept[-1]):
+                    self.assertIn(''.join(cue['text'].split()), plain)
+                    self.assertNotIn('기록 ' + cue['id'] + ' · ', contents)
+                self.assertNotIn('수집 시각(한국시간)', contents)
             before = hashlib.sha256((out / 'catalog.json').read_bytes()).hexdigest()
             Handler.snapshot = json.dumps({**self.minutes, 'cues': []}).encode('utf-8')
             with self.assertRaises(ValueError):

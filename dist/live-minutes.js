@@ -363,9 +363,20 @@
       void loadNameplates(token, sharedFields, pendingNameplates);
     } catch (_) { if (token === version) el('minutes-status').textContent = '공유 기록을 불러오지 못했습니다. 잠시 후 새로고침해 주세요.'; }
   }
+  function speechEdit(cue) {
+    const info = meta(cue);
+    return hasManualEdit(cue) ? {...info,text:read(cue)} : info;
+  }
   function save(hwpx) {
     if (!archive?.cues.length || !meeting) return;
-    const m = model(), blob = hwpx ? CouncilExports.minutesHwpx(m) : new Blob([CouncilExports.minutesText(m)],{type:'text/plain;charset=utf-8'});
+    const m = model();
+    if (hwpx) m.speechRows = window.CouncilMinutesFormat.speechRows({
+      archive:personalArchive || archive, read, edit:speechEdit,
+      include:cue=>!personalArchive || personalArchive.includeLegacyDrafts || !preliminary(cue),
+      candidate:cue=>sharedFields ? sharedFields.get(String(cue.id))?.guess : cue.speaker,
+      normalize:window.CouncilLiveSpeaker?.captionSpeaker
+    });
+    const blob = hwpx ? CouncilExports.minutesHwpx(m) : new Blob([CouncilExports.minutesText(m)],{type:'text/plain;charset=utf-8'});
     const url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = `${meeting.title}_회의록초안.${hwpx ? 'hwpx' : 'txt'}`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 3000);
   }
   el('minutes-open').onclick = () => { el('live-minutes').hidden = false; load(); el('live-minutes').scrollIntoView({behavior:'smooth',block:'start'}); };
@@ -374,6 +385,7 @@
   el('minutes-txt').onclick = () => save(false);
   el('minutes-hwpx').onclick = () => save(true);
   window.CouncilLiveMinutes = {
+    speechEdit,
     select(chosen, personal = null) {
       ++version;
       meeting = chosen; archive = null; personalArchive = null; personalKey = personal?.key || '';

@@ -29,6 +29,16 @@ function harness({fail=()=>false,outputs=[]}={}) {
           decodes.push({features,options});
           const next=outputs.shift();
           if (next instanceof Error) throw next;
+          if (Array.isArray(next)) {
+            const beam={output_token_ids:[...options.decoder_input_ids],done:false};
+            for(const token of next) {
+              beam.output_token_ids.push(token);
+              options.callback_function?.([beam]);
+              if(beam.done) break;
+            }
+            decodes.at(-1).emitted=beam.output_token_ids.length-options.decoder_input_ids.length;
+            return [beam.output_token_ids];
+          }
           return [[...options.decoder_input_ids,next]];
         }
       }
@@ -258,7 +268,7 @@ test('anchor a turn change to a measured pause, never just to a question mark',a
 
 test('several seconds of speech cannot seed later turns with a bare prompt word or duplicated fragment',async()=>{
   const full='올해는 각 동별로 주민 의견을 모으고 있습니다.';
-  for(const value of ['예산,','의원,','의장, 의원, 위원장, 성남시, 예산, 조례, 집행부.', '이의 위원장에 대해 이의 위원장에 대해']){
+  for(const value of ['예산,','의원,','성남시의회 회의 발언입니다.','의장, 의원, 위원장, 성남시, 예산, 조례, 집행부.', '이의 위원장에 대해 이의 위원장에 대해']){
     const h=harness({outputs:[value,full]});
     await h.send({type:'init',quality:'shared-grade',hints:'예산결산특별위원회'});
     await h.send({type:'audio',samples:new Float32Array(7*16000).fill(.07),start:0,end:7,catchUp:true});
@@ -283,4 +293,56 @@ test('a backtracked level break decodes the tail without preceding names or agen
   assert.deepEqual([...h.decodes[1].options.decoder_input_ids],[9,10,11,12]);
   assert.doesNotMatch(h.decodes[2].options.decoder_input_ids.join(' '),/김가나|시장님/);
   assert.equal(h.decodes.length,3);
+});
+
+test('a prolonged Korean loop does not consume the full first pass while catching up',async()=>{
+  const loop=Array(100).fill('기업');
+  const spoken='지역상품 우선 구매에 관한 조례 일부개정조례안과 도시 조성에 관한 조례안입니다.';
+  const samples=new Float32Array(16*16000).fill(.08);
+  for (const retry of [spoken,'경제환경위원회','기업'.repeat(9),new Error('retry not available')]) {
+    const h=harness({outputs:[loop,retry,'다음 안건입니다.']});
+    await h.send({type:'init',quality:'shared-grade',hints:'경제환경위원회'});
+    await h.send({type:'audio',samples,start:0,end:16,catchUp:true});
+    assert.ok(h.decodes[0].emitted>=6 && h.decodes[0].emitted<=24);
+    assert.equal(h.decodes.length,2);
+    assert.equal(h.messages.at(-1).rejected,retry!==spoken);
+    assert.equal(h.messages.at(-1).text,retry===spoken ? spoken : '');
+    assert.doesNotMatch(h.decodes[1].options.decoder_input_ids.join(' '),/경제환경위원회|기업/);
+    await h.send({type:'audio',samples,start:16,end:32,catchUp:true});
+    assert.equal(h.decodes.length,3);
+    assert.ok(!h.decodes[2].options.decoder_input_ids.includes(' 기업'));
+    assert.equal(h.decodes[2].options.decoder_input_ids.includes(' '+spoken),retry===spoken);
+  }
+});
+test('early stopping ignores a prompt, amounts, normal item lists and non-adjacent words',async()=>{
+  for (const phrase of [
+    '제1호 의안은 성남시 조례안 제2호 의안은 성남시 조례안 제3호 의안은 성남시 조례안 이상입니다.',
+    '예산은 1,000,000,000 원이며 당초 예산보다 10억, 10억 늘었습니다.',
+    '과장님, 기업 지원 사업과 기업 유치 사업은 서로 다른 기업을 위한 것이 맞습니까?',
+    '기업 기업 기업 기업 기업 유치 관련 사업입니다.'
+  ]) {
+    const tokens=phrase.split(' ');
+    const h=harness({outputs:[tokens,'재인식 결과입니다.']});
+    await h.send({type:'init',quality:'shared-grade',hints:'경제환경위원회'});
+    await h.send({type:'audio',samples:new Float32Array(16*16000).fill(.08),start:0,end:16,catchUp:true});
+    assert.equal(h.decodes[0].emitted,tokens.length);
+    if (!phrase.startsWith('기업 기업')) assert.equal(h.messages.at(-1).text,phrase);
+  }
+});
+
+
+test('a long catch-up block after a gap may recover a title echo without names or stale context',async()=>{
+  const text='성남시 지역상품 우선구매에 관한 조례 일부개정조례안입니다.';
+  const h=harness({outputs:['이군수 의원입니다.','경제환경위원회',text]});
+  await h.send({type:'init',quality:'shared-grade',hints:'경제환경위원회. 위원 명단: 이군수'});
+  const samples=new Float32Array(16*16000).fill(.08);
+  await h.send({type:'audio',start:0,end:16,samples});
+  await h.send({type:'audio',start:32,end:48,samples,catchUp:true});
+  assert.equal(h.decodes.length,3);
+  assert.equal(h.decodes[2].features.length,samples.length+4800);
+  assert.equal(h.decodes[2].features[0],0);
+  assert.equal(h.decodes[2].features[4800],samples[0]);
+  assert.doesNotMatch(h.decodes[2].options.decoder_input_ids.join(' '),/이군수|경제환경위원회/);
+  assert.equal(h.messages.at(-1).text,text);
+  assert.deepEqual([h.messages.at(-1).start,h.messages.at(-1).end],[32,48]);
 });

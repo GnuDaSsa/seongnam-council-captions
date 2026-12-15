@@ -49,6 +49,65 @@ test('accepts only known council labels around a complete exact or fuzzy name',(
   }
 });
 
+test('a separated committee label preserves a three-syllable name starting with the last character of the chair title',()=>{
+  const roster={members:['장일남','장정현','김건우']};
+  for(const [label,name] of [
+    ['위원 장 일 남','장일남'],['위원 장정현','장정현'],['위 원 장 정 현','장정현'],
+    ['성남시의회 예산결산특별위원회 위원 장 일 남','장일남'],
+    ['시의원 김 건 우','김건우'],['김건우 시의원','김건우'],
+    ['성남시의원 김건우','김건우'],['김 건 우 성남시의원','김건우'],
+    ['성남시의회 시의원 장 정 현','장정현'],['성남시의원 김 건 오','김건우']
+  ]) {
+    const result=observation(roster,[reading(label)],false,capturedAt);
+    assert.deepEqual(result.matchedMembers,[name],label);
+    assert.deepEqual(result.roles,[],label);
+    assert.equal(result.usable,true,label);
+  }
+});
+
+test('a presiding title at either edge remains separate from its name and never opens a solo member turn',()=>{
+  const roster={members:['장일남','장정현','김건우']};
+  for(const [label,name,role] of [
+    ['위원장 장 정 현','장정현','위원장'],['위원 장 김건우','김건우','위원장'],
+    ['김건우 부위원장','김건우','부위원장'],['예산결산특별위원회 위원장 장일남','장일남','위원장'],
+    ['성남시의회 부의장 김건우','김건우','부의장'],['장정현 의장','장정현','의장']
+  ]) {
+    const result=observation(roster,[reading(label)],false,capturedAt);
+    assert.deepEqual(result.matchedMembers,[name],label);
+    assert.deepEqual(result.roles,[role],label);
+    assert.equal(result.usable,false,label);
+  }
+  for(const label of ['위원장 일 남','위원장 정현','위원장정현','위원장일남','부위원 장 일 남','부위원장 정현']) {
+    const readings=['one','two'].map(regionKey=>({...reading(label),regionKey,sign:0}));
+    const result=observation(roster,readings,false,capturedAt);
+    assert.deepEqual(result.matchedMembers,[],label);
+    assert.equal(result.usable,false,label);
+  }
+});
+
+test('label parsing still requires a unique person and the original OCR thresholds',()=>{
+  const roster={members:['장일남','장정현','김건우']};
+  const scan=(text,settings=roster,confidence=85,detected=false)=>observation(settings,
+    [{...reading(text,confidence),regionKey:detected?'sign':undefined}],false,capturedAt);
+  assert.deepEqual(scan('위원 장 정 혁',roster,80,true).matchedMembers,['장정현']);
+  assert.deepEqual(scan('위원 장 정 혁').matchedMembers,[]);
+  assert.deepEqual(scan('위원 장 정 혁',roster,49,true).matchedMembers,[]);
+  assert.equal(scan('위원 장 정 현',roster,55).usable,false);
+  for(const text of ['위원 장 일 남 장 정 현','위원 장 정 현 의원 김 건 우','위원 장 정 현입니다',
+    '위원 장 일 남 질의','다음은 시의원 김건우','시의원 김건우가 질의','위원장 김건우 부위원장']) {
+    assert.deepEqual(scan(text).matchedMembers,[],text);
+  }
+  assert.deepEqual(scan('위원 장 일 남',{members:[...roster.members,'장일남']}).matchedMembers,[]);
+  assert.deepEqual(scan('위원 장 일 남',{members:[...roster.members,'일남']}).matchedMembers,[]);
+  assert.deepEqual(scan('위원 장 일 남',{...roster,staffRoster:[{name:'장일남',role:'과장'}]}).matchedMembers,[]);
+  assert.deepEqual(scan('위원 장 정 혁',{...roster,staffRoster:[{name:'장정혁',role:'국장'}]},92,true).matchedMembers,[]);
+  const conflicting=observation(roster,[reading('위원 장일남'),reading('시의원 김건우')],false,capturedAt);
+  assert.equal(conflicting.usable,false);
+  assert.deepEqual(conflicting.matchedMembers,['장일남','김건우']);
+  const staff=observation(roster,[reading('과장'),reading('위원 장 일 남')],true,capturedAt);
+  assert.deepEqual(staff,{capturedAt,matchedMembers:['장일남'],roles:['과장'],split:true,usable:false});
+});
+
 test('rejects unrelated, tied and competing visual matches for attribution',()=>{
   const roster={members:['서은경','서온경','조우현','김옥수']};
   for (const text of ['조희원','서운경']) {

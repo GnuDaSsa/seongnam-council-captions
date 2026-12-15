@@ -33,9 +33,13 @@ def check_download(page, button, extension, title, example):
             section = ET.fromstring(archive.read('Contents/section0.xml'))
             assert section.tag.endswith('}sec')
             body = '\n'.join(section.itertext())
-    assert title + ' AI 생성 회의록 초안' in body
-    assert '공식 회의록이 아닙니다' in body
-    assert example in body
+    if extension == 'txt':
+        assert title + ' AI 생성 회의록 초안' in body
+        assert '공식 회의록이 아닙니다' in body
+    else:
+        assert title + ' AI 생성 회의록 초안' not in body
+        assert '공식 회의록이 아닙니다' not in body and '수집 상태  ' not in body
+    assert ''.join(example.split()) in ''.join(body.split())
     print(extension.upper(), downloaded.stat().st_size, 'bytes')
 
 

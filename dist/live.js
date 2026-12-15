@@ -23,6 +23,7 @@
   let sharedHold=null, selectedReport=null;
   const historySize=220, historyOverlap=56;
   let sharedArchive=null, historyWindow=null, historyLoad=null, historyError='';
+  let sharedBoundaries=null;
 
   function report(text) {
     const status = el('caption-status');
@@ -239,7 +240,7 @@
   }
   function resetSharedHistory() {
     historyLoad?.abort();
-    historyLoad=sharedArchive=historyWindow=null;
+    historyLoad=sharedArchive=historyWindow=sharedBoundaries=null;
     historyError='';
   }
   async function archivedNameplates(response, id) {
@@ -278,6 +279,7 @@
         if (historyLoad!==request || selection!==chosen || personal) return false;
       }
       sharedArchive=attributeArchive(archive,uniqueCues([...rows,...sharedTail()]),observations);
+      sharedBoundaries={gaps:archive.gaps || [],nameplates:observations.length ? observations : archive.nameplates || []};
       if (!sharedArchive.length) { historyError='아직 쌓인 공유 자막이 없습니다.'; return false; }
       return true;
     } catch (_) {
@@ -1062,6 +1064,13 @@
     const doc={title:`${meeting.title} ${meeting.label}`,date:meeting.scheduledAt?.slice(0,10) || '',body:`성남시의회 ${meeting.title}`,
       sourceUrl:source,sourceLabel:tabAudio ? '공식 방송 안내' : undefined,
       coverage:personal ? (tabAudio ? '공유한 탭 오디오 포함 · 원본 미확인' : '이 브라우저에서 수집한 자동 자막.') : '저장 시 표시된 공유 자동 자막.',segments};
+    if (!textOnly) doc.speechRows = window.CouncilMinutesFormat.speechRows({
+      archive:{cues:personal ? localCues : cues, gaps:(personal ? personalRecord : lastShared)?.gaps || [],
+        nameplates:observations, ...(!personal && historyWindow ? sharedBoundaries : null)},
+      include:cue=>!personal || includeLegacyDrafts.checked || !provisional(cue),
+      read:cue=>safeText(cue,observations), edit:window.CouncilLiveMinutes?.speechEdit,
+      normalize:window.CouncilLiveSpeaker?.captionSpeaker
+    });
     const blob = textOnly ? new Blob([CouncilExports.minutesText(doc)], {type:'text/plain;charset=utf-8'}) : CouncilExports.minutesHwpx(doc);
     const url=URL.createObjectURL(blob), a=document.createElement('a');
     a.href=url; a.download=`${meeting.title}_${meeting.label}_자막초안.${textOnly ? "txt" : "hwpx"}`; a.click(); setTimeout(()=>URL.revokeObjectURL(url),3000);

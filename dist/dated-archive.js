@@ -219,6 +219,67 @@
     return link;
   }
 
+  // Archived captures have no reliable turn boundaries. Never transfer an
+  // inferred speaker to the next line, even when the clock is identical.
+  function captureSpeech(meeting, text) {
+    const lines = text.replace(/\r\n/g, '\n').split('\n');
+    const begin = lines.indexOf('발언 기록');
+    const end = lines.indexOf('원음 대조가 필요한 발언과 표기 교정 이력');
+    const header = lines.slice(0, begin);
+    if (begin < 1 || end <= begin + 1 || lines[1] !== '공유 자막 회의록 초안 · 일부 구간 · 미검토' ||
+        !header.includes('원본 영상  ' + meeting.officialPage) || !header.includes('회의일  ' + meeting.date)) return null;
+    const rows = [];
+    for (const line of lines.slice(begin + 1, end)) {
+      if (!line) continue;
+      const row = /^\[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\] \[발언자 미확인(?: · (역할 후보|후보) ([^\]]+))?\] (.+)$/u.exec(line);
+      if (!row) return null;
+      const [,kind,label,body] = row;
+      if (body === '[인식 구간 오류 · 원본 청크 전체 재확인 필요]') continue;
+      let speaker = '발언자 미확인';
+      if (kind === '후보' && /^[가-힣]{2,4} 의원$/u.test(label)) speaker = label + ' (추정)';
+      else if (kind === '역할 후보' && /^(?:의원|질의자|답변자|의사진행자)$/u.test(label)) speaker = label;
+      else if (label) {
+        const rank = window.CouncilLiveSpeaker?.captionSpeaker?.({role:label});
+        if (rank?.roleOnly) speaker = rank.role;
+      }
+      rows.push({speaker, text:body, breakBefore:true});
+    }
+    return rows.length ? rows : null;
+  }
+
+  function readableCapture(link, meeting, files) {
+    let pending = false;
+    link.addEventListener('click', async event => {
+      if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+          !window.CouncilExports?.minutesHwpx || !window.crypto?.subtle) return;
+      event.preventDefault();
+      if (pending) return;
+      pending = true;
+      const target = node('a');
+      target.download = link.download;
+      target.href = files.hwpx;
+      try {
+        // readFiles has already confined the paired paths to this meeting.
+        const response = await fetch(files.txt, {mode:'same-origin', redirect:'error', signal:AbortSignal.timeout(10000)});
+        if (!response.ok) return;
+        const bytes = await response.arrayBuffer();
+        if (bytes.byteLength > 16 * 1024 * 1024) return;
+        const hash = new Uint8Array(await window.crypto.subtle.digest('SHA-256', bytes));
+        const hex = Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
+        if (!files.txt.endsWith('-' + hex + '.txt')) return;
+        const speechRows = captureSpeech(meeting, new TextDecoder('utf-8', {fatal:true}).decode(bytes));
+        if (!speechRows) return;
+        target.href = URL.createObjectURL(window.CouncilExports.minutesHwpx({speechRows}));
+        setTimeout(() => URL.revokeObjectURL(target.href), 3000);
+      } catch {
+        // Keep the published HWPX as the fallback without modifying its link.
+      } finally {
+        pending = false;
+        target.click();
+      }
+    });
+  }
+
   function downloadLinks(meeting, files, label, primary = false) {
     const downloads = node('div', null, 'dated-archive-downloads');
     for (const [ext, path] of Object.entries(files)) {
@@ -227,6 +288,7 @@
       link.href = path;
       link.download = `${meeting.date}_${meeting.title.replace(/[\\/:*?"<>|]/g, '_')}_${label.replaceAll(' ', '_')}_${meeting.id}.${ext}`;
       link.setAttribute('aria-label', `${meeting.title} ${label} ${format} 받기`);
+      if (ext === 'hwpx' && files.txt && (!primary || meeting.status === 'partial')) readableCapture(link, meeting, files);
       downloads.append(link);
     }
     return downloads;

@@ -99,11 +99,16 @@
   }
 
   function correctAgendaWording(text) {
-    // The 312th session's committee record confirms these agenda announcement forms.
+    // Only the agenda formulas attested in VOD 5443 and 5548. Leave a
+    // discussion of the transcription itself and quoted text untouched.
+    if (spellingDiscussion.test(text) || /["'‘’“”「」『』]/u.test(text)) return text;
     return text
+      .replace(/(성남산업진흥원)소관(?=[ \t]+\d{4}년도[ \t]+행정사무처리상황)/gu, '$1 소관')
+      .replace(/(\d{4}년도[ \t]+)행정사무감사(?:기획|계획)[ \t]*변경의[ \t]*권(?=[을은][ \t])/gu, '$1행정사무감사계획 변경의 건')
+      .replace(/(행정사무감사계획 변경의 건은[ \t]+)원한(?=[ \t]+가결(?:되|하))/gu, '$1원안')
       .replace(/(자원순환과[ \t]+)소간(?=[ \t]+\d{4}년도[ \t]+제\d{1,2}(?:회|의)[ \t]+추가경정예산안)/gu, '$1소관')
       .replace(/(?<![\p{L}\p{N}_"'‘“])(제[ \t]*\d{1,2})의(?=[ \t]+추가경정예산안)/gu, '$1회')
-      .replace(/(?<![\p{L}\p{N}_"'‘“])행정사무처리상황[ \t]*청치권(?=을[ \t]+일괄[ \t]*상정)/gu, '행정사무처리상황 청취 건');
+      .replace(/(?<![\p{L}\p{N}_"'‘“])행정사무처리상황[ \t]*(?:청치권|정직권)(?=을[ \t]+(?:일괄[ \t]*)?상정(?:합니다|하겠습니다|하였|했|할))/gu, '행정사무처리상황 청취 건');
   }
 
   function captureTime(value) {

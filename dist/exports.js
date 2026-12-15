@@ -75,12 +75,110 @@
     e.setUint32(0,0x06054b50,true); e.setUint16(8,entries.length,true); e.setUint16(10,entries.length,true); e.setUint32(12,size,true); e.setUint32(16,offset,true);
     return new Blob([...local,...central,end], {type:"application/hwp+zip"});
   }
+  // HWPX uses structured speech, never the annotated lines built for TXT.
+  // A missing label is not evidence that two successive cues have one speaker.
+  function speechTurns(meeting) {
+    const source=Array.isArray(meeting?.speechRows) ? meeting.speechRows : meeting?.segments;
+    const turns=[];
+    let prior=null;
+    for (const row of Array.isArray(source) ? source : []) {
+      const text=clean(row?.text).replace(/\r\n?/gu,"\n").trim();
+      if (!text) { prior=null; continue; }
+      const speaker=clean(row.speaker).replace(/\s+/gu," ").trim() || '발언자 미확인';
+      const last=turns.at(-1);
+      let join=prior && !row.breakBefore && last.speaker===speaker &&
+        !/^(?:발언자 미확인|미확인|알 수 없음)$/u.test(speaker);
+      if (join && Number.isFinite(row.start) && Number.isFinite(prior.end)) {
+        const delta=row.start-prior.end;
+        join=delta>=-.05 && delta<=3;
+      }
+      if (join && row.observedAt!=='' && prior.observedAt!=='' && row.observedAt!=null && prior.observedAt!=null) {
+        const clock=value=>typeof value==='number' ? value : Date.parse(value);
+        const span=prior.end-prior.start;
+        const delta=(clock(row.observedAt)-clock(prior.observedAt))/1000;
+        join=Number.isFinite(delta) && delta>=0 && Number.isFinite(span) && delta<=span+3;
+      }
+      if (join) last.parts.push(text);
+      else turns.push({speaker,parts:[text]});
+      prior=row;
+    }
+    return turns.map(({speaker,parts})=>({speaker,text:parts.join(" ")}));
+  }
+
+  // The local kordoc template has a hanging tab (tabPr 1). A tab in the
+  // speaker run makes wrapped lines start at the same position as the speech.
+  const hang=9600;
+  function readingHeader(header) {
+    const sample=(kind,id)=>header.match(new RegExp('<hh:'+kind+' id="'+id+'"[^>]*>[\\s\\S]*?</hh:'+kind+'>'))[0];
+    const character=(id,base,height,color)=>sample("charPr",base)
+      .replace('id="'+base+'"','id="'+id+'"')
+      .replace('height="1200"','height="'+height+'"').replace('#000000',color)
+      .replace(/<hh:fontRef [^>]*\/>/u,ref=>ref.replace(/="\d+"/gu,'="1"'));
+    const paragraph=(id,intent,left,prev,next,stick=false)=>sample("paraPr",13)
+      .replace('id="13"','id="'+id+'"').replace('tabPrIDRef="0"','tabPrIDRef="1"')
+      .replace('widowOrphan="0"','widowOrphan="1"')
+      .replace('keepWithNext="0"','keepWithNext="'+Number(stick)+'"')
+      .replace('<hc:intent value="0"','<hc:intent value="'+intent+'"')
+      .replace('<hc:left value="0"','<hc:left value="'+left+'"')
+      .replace('<hc:prev value="0"','<hc:prev value="'+prev+'"')
+      .replace('<hc:next value="0"','<hc:next value="'+next+'"');
+    const chars=[character(20,18,1200,"#155369"),character(21,19,1200,"#202830"),
+      character(22,19,1050,"#586A76"),character(23,18,1050,"#155369")];
+    const paras=[paragraph(14,-hang,0,450,150),paragraph(15,0,hang,100,150),
+      paragraph(16,0,0,450,0,true),paragraph(17,0,0,0,150)];
+    return header.replace('<hh:charProperties itemCnt="20">','<hh:charProperties itemCnt="24">')
+      .replace('</hh:charProperties>',chars.join('\n')+'\n</hh:charProperties>')
+      .replace('<hh:paraProperties itemCnt="14">','<hh:paraProperties itemCnt="18">')
+      .replace('</hh:paraProperties>',paras.join('\n')+'\n</hh:paraProperties>');
+  }
+  function bodyParagraphs(text) {
+    const out=[];
+    for (const line of text.split('\n')) {
+      let rest=line;
+      while (rest.length>310) {
+        const head=rest.slice(0,275);
+        let stop=0;
+        for (const m of head.matchAll(/[.!?。！？…][”’」』]?\s+/gu)) stop=m.index+m[0].length;
+        if (stop<120) stop=head.lastIndexOf(' ')+1;
+        if (stop<120) stop=/[\uD800-\uDBFF]$/u.test(head) ? head.length-1 : head.length;
+        out.push(rest.slice(0,stop).trimEnd());
+        rest=rest.slice(stop).trimStart();
+      }
+      out.push(rest);
+    }
+    return out;
+  }
   function minutesHwpx(meeting) {
-    const paragraphs = lines(meeting).flatMap(line => clean(line).replace(/\r\n?/g,"\n").split("\n"));
-    const first = paragraphs.shift() || "회의록 초안";
-    const section = sectionStart + "<hp:t>" + xml(first) + "</hp:t></hp:run></hp:p>\n" + paragraphs.map(line => '<hp:p paraPrIDRef="13" styleIDRef="0"><hp:run charPrIDRef="19"><hp:t>' + xml(line) + '</hp:t></hp:run></hp:p>').join("\n") + "\n</hs:sec>";
-    const files = Object.entries(template).map(([name,b64]) => [name, Uint8Array.from(atob(b64), c => c.charCodeAt(0))]);
-    files.push(["Contents/section0.xml", enc.encode(section)], ["Preview/PrvText.txt", enc.encode(minutesText(meeting))]);
+    const turns=speechTurns(meeting);
+    const paragraphs=[];
+    const add=(style,content)=>{
+      const start=paragraphs.length ? '<hp:p paraPrIDRef="'+style+'" styleIDRef="0">' :
+        sectionStart.replace('paraPrIDRef="12"','paraPrIDRef="'+style+'"')+'</hp:run>';
+      paragraphs.push(start+content+'</hp:p>');
+    };
+    const run=(id,value,tab='')=>'<hp:run charPrIDRef="'+id+'"><hp:t>'+xml(value)+tab+'</hp:t></hp:run>';
+    for (const {speaker,text} of turns) {
+      const em=Array.from(speaker).reduce((n,c)=>n+(/[ -~]/u.test(c) ? .55 : 1),0);
+      const style=speaker==='발언자 미확인' ? 22 : em<=7.5 ? 20 : 23;
+      const width=Math.round(em*(style===20 ? 1200 : 1050));
+      const stacked=width>hang-550;
+      const tab=stacked ? '' : '<hp:tab width="'+(hang-width)+'" leader="0" type="1"/>';
+      const marker=run(style,speaker,tab);
+      if (stacked) add(16,marker);
+      bodyParagraphs(text).forEach((part,index)=>{
+        const first=!stacked && index===0;
+        add(stacked ? 17 : first ? 14 : 15,(first ? marker : '')+run(21,part));
+      });
+    }
+    if (!paragraphs.length) add(17,run(21,''));
+    const section=paragraphs.join('\n')+'\n</hs:sec>';
+    const preview=turns.map(row=>row.speaker+'\t'+row.text).join('\n');
+    const files=Object.entries(template).map(([name,b64])=>{
+      const raw=atob(b64);
+      // Style fragments only change ASCII tags in the UTF-8 template.
+      return [name,Uint8Array.from(name==='Contents/header.xml' ? readingHeader(raw) : raw,c=>c.charCodeAt(0))];
+    });
+    files.push(["Contents/section0.xml",enc.encode(section)],["Preview/PrvText.txt",enc.encode(preview)]);
     return zip(files);
   }
   global.CouncilExports = { minutesHwpx, minutesText, vtt };

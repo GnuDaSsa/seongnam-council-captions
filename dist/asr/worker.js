@@ -26,10 +26,31 @@ function contextTokens(value) {
   // A meeting label or a prior recognition must never inject Whisper control tokens.
   return transcriber.tokenizer.encode(' '+value.replace(/<\|[^<>]*\|>/gu,' '), null, {add_special_tokens:false});
 }
-async function decodeSpeech(features, prompt, maxTokens, beams=1) {
+// In the pinned Transformers.js 2.17.2 loop the callback sees the prompt
+// plus generated tokens. Finishing the sole beam returns normally. Never
+// retain a beam or throw out of the generator to cancel a bad first pass.
+function stopRepeatedSpeech(beams,promptLength) {
+  if (!Array.isArray(beams) || beams.length!==1) return;
+  const beam=beams[0], ids=beam?.output_token_ids;
+  if (!Array.isArray(ids) || beam.done || Object.isFrozen(beam)) return;
+  const n=ids.length-promptLength;
+  if (n<8 || n%2) return;
+  // Avoid decoding normal prefixes on each token. Check the text itself too
+  // so currency, dates and other digit sequences cannot finish the beam.
+  for (let width=1;width<=6 && 4*width<=n;width++) {
+    let i=ids.length-1;
+    while (i>=ids.length-3*width && ids[i]===ids[i-width]) i--;
+    if (i>=ids.length-3*width) continue;
+    const value=transcriber.tokenizer.decode(ids.slice(promptLength),{skip_special_tokens:true});
+    if (/([가-힣]{2,12})\1{5,}$/u.test(value.replace(/\s+/gu,'')) && suspectText(value)) beam.done=true;
+    return;
+  }
+}
+async function decodeSpeech(features, prompt, maxTokens, beams=1, trimLoop=false) {
   const [sequence]=await transcriber.model.generate(features, {
     decoder_input_ids:prompt, forced_decoder_ids:null, num_beams:beams, do_sample:false,
-    max_new_tokens:maxTokens
+    max_new_tokens:maxTokens,
+    ...(trimLoop && beams===1 ? {callback_function:rows=>stopRepeatedSpeech(rows,prompt.length)} : {})
   });
   // The generated sequence includes the prompt, which is not part of the audio.
   return transcriber.tokenizer.decode(sequence.slice(prompt.length),{skip_special_tokens:true}).trim();
@@ -140,14 +161,15 @@ async function recognizeSmall(data) {
   const prompt=data.levelBreak ? decoderPrefix.transcribe :
     [decoderPrefix.previous,...meetingTokens,...previousTokens,...decoderPrefix.transcribe];
   const {input_features}=await processor(audio);
-  function decode(beams,features=input_features,length=audio.length,decoderPrompt=prompt) {
-    return decodeSpeech(features,decoderPrompt,Math.max(32,Math.min(160,Math.ceil(length/16000*8))),beams);
+  function decode(beams,features=input_features,length=audio.length,decoderPrompt=prompt,trimLoop=false) {
+    return decodeSpeech(features,decoderPrompt,Math.max(32,Math.min(160,Math.ceil(length/16000*8))),beams,trimLoop);
   }
   const spoken = value => self.CouncilQuality.spokenText(value).trim();
   // Greedy decoding avoids the v2 beam search's early sentence endings on conversational clips.
   // A long uninterrupted turn benefits from two candidates on its first pass.
   const firstBeams=!data.catchUp && data.samples.length>=16*16000 ? 2 : 1;
-  const decoded=await decode(firstBeams);
+  const busySpeech=data.catchUp && !data.levelBreak && voicedSeconds>=3.5 && audio.length>=8*16000;
+  const decoded=await decode(firstBeams,input_features,audio.length,prompt,busySpeech);
   let text=spoken(decoded);
   if (decoded && !text) return {text:'',rejected:false};
   // With only a short burst of energy the decoder can generate a TV sign-off.
@@ -161,6 +183,7 @@ async function recognizeSmall(data) {
     const s=letters(value);
     // Under load even a 16 s answer can collapse into "예산," or "의원,".
     // Retry without the meeting / previous turn only after sustained voice.
+    if (voicedSeconds>=3.5 && (s==='성남시의회회의발언입니다' || s===letters(councilTerms))) return true;
     if (voicedSeconds>=2.4 && /^(?:의장|의원|위원장|성남시|예산|조례|집행부)+$/u.test(s)) return true;
     if (voicedSeconds>=3.5 && !/[.!?。！？\d]/u.test(value) && /^([가-힣]{7,20})\1+$/u.test(s) &&
         /(?:의원|위원장|집행부|위원회)/u.test(s) && !/(?:니다|세요|어요|해요|군요|지요)$/u.test(s)) return true;
@@ -168,9 +191,24 @@ async function recognizeSmall(data) {
       s===committeeHint.repeat(s.length/committeeHint.length) &&
       (voicedSeconds>=4 || (voicedSeconds>=2 && s.length>committeeHint.length));
   };
-  if (hintOnly(text)) {
+  const echo=hintOnly(text);
+  const longTitleEcho=echo && !prior && voicedSeconds>=7 && audio.length>=12*16000 &&
+    !!committeeHint && letters(text)===committeeHint;
+  const stuck=busySpeech && (longTitleEcho || (!echo && suspectText(text)));
+  if (echo || stuck) {
     try {
-      const fresh=spoken(await decode(1,input_features,audio.length,decoderPrefix.transcribe));
+      // A loop on a clipped word can survive a second pass with the same
+      // onset. Give the decoder the usual 300 ms lead-in and no committee
+      // or speaker context. The caption still covers the original PCM only.
+      let features=input_features, length=audio.length, retry=decoderPrefix.transcribe;
+      if (stuck) {
+        const padded=new Float32Array(audio.length+4800);
+        padded.set(audio,4800);
+        features=(await processor(padded)).input_features;
+        length=padded.length;
+        retry=[decoderPrefix.previous,...contextTokens(councilTerms),...decoderPrefix.transcribe];
+      }
+      const fresh=spoken(await decode(1,features,length,retry));
       if (!fresh || hintOnly(fresh) || suspectText(fresh)) return {text:'',rejected:true};
       text=fresh;
     } catch {return {text:'',rejected:true};}

@@ -30,3 +30,37 @@ assert.match(edited,/첫 발언\n둘째 발언/);
 assert.equal((edited.match(/○담당자/g)||[]).length,3);
 assert.equal(f.tidy('첫 발언\n둘째 발언'),'첫 발언\n둘째 발언');
 console.log('PASS: confirmed speaker only, fragment joining excludes gaps/classification/acknowledgements; manual line breaks retained');
+
+const speaker = {name:'김건우',role:'의원',method:'호명 단서',confidence:'medium'};
+const utterance = '수집 시각: 원문 & <검토 필요>는 발언 내용입니다.';
+const speech = [
+  {...make('one',0,1,utterance),speaker},
+  {...make('dupe',0,1,utterance),speaker},
+  {...make('two',1,2,'두 번째 발언.'),speaker},
+  {...make('three',2,3,'세 번째 발언.'),speaker},
+  {...make('four',3,4,'네 번째 발언.'),speaker},
+  make('skip',4,5,'[음성 재확인 필요]'),
+  make('five',5,6,'네.'),
+  make('empty',6,7,'   '),
+  {...make('six',7,8,'불량'),rejected:true},
+  {...make('draft',8,9,'이전 발언'),stage:'draft'},
+  {...make('seven',9,10,'네.'),speaker:{name:'담당자',role:'과장'},speakerConfirmed:true},
+  {...make('eight',10,11,'확인했습니다.'),speaker:{name:'직원',role:'과장'}},
+  {...make('mixed',11,12,'네? 예.'),speaker,flags:['mixed_speaker']},
+  {...make('erased',12,13,'사용자가 비운 내용'),speaker},
+  {...make('nine',13,14,'마칩니다.'),speaker}
+];
+const speechRows = f.speechRows({
+  archive:{cues:speech,gaps:[{start:make('',1.4).observedAt,end:make('',1.9).observedAt}],
+    nameplates:[{sceneCut:true,capturedAt:make('',3).observedAt},{capturedAt:make('',11).observedAt}]},
+  edit:cue=>cue.id==='six' ? {text:'직접 복원한 내용입니다.',speaker:'직접 확인'} : cue.id==='erased' ? {text:''} : {},
+  include:cue=>cue.stage!=='draft',
+  normalize:who=>who?.role==='과장' ? {roleOnly:true,role:'과장'} : who
+});
+assert.deepEqual(speechRows[0],{speaker:'김건우 의원',text:utterance,start:0,end:1,observedAt:speech[0].observedAt,breakBefore:false});
+assert.deepEqual(speechRows.map(row=>row.speaker),['김건우 의원','김건우 의원','김건우 의원','김건우 의원','발언자 미확인','직접 확인','담당자 과장','과장','발언자 미확인','김건우 의원']);
+assert.deepEqual(speechRows.map(row=>row.breakBefore),[false,true,true,true,true,true,true,false,false,true]);
+assert.equal(speechRows[5].text,'직접 복원한 내용입니다.');
+assert.deepEqual(f.speechRows({archive,read}).map(row=>row.text),[cues[0].text,cues[2].rawText]);
+assert.equal(f.speechRows({archive,read,edit:cue=>cue.id==='b'?{text:'직접 수정한 발언'}:{}})[1].text,'직접 수정한 발언');
+console.log('PASS: HWPX speech preserves literal content and edits, separates cuts, gaps, omitted rows and excludes duplicate or rejected text');

@@ -88,7 +88,11 @@ with serve_dist() as base_url, sync_playwright() as p:
  with page.expect_download() as d: page.locator('#minutes-txt').click()
  assert open(d.value.path(),encoding='utf-8').read() == full_preview
  with page.expect_download() as d: page.locator('#minutes-hwpx').click()
- assert zipfile.ZipFile(d.value.path()).read('Preview/PrvText.txt').decode() == full_preview
+ with zipfile.ZipFile(d.value.path()) as hwpx:
+  spoken = hwpx.read('Preview/PrvText.txt').decode()
+ assert 'original statement' in spoken and 'bad segment secret' in spoken
+ assert '회의록 초안' not in spoken and '수집 범위' not in spoken and '[00:00:00]' not in spoken
+ assert '음성 인식 오류' not in spoken
  page.locator('#minutes-speaker-filter').uncheck()
  assert page.locator('.minutes-cue:visible').count() == 3
  assert '1970' not in page.locator('#minutes-status').inner_text()
@@ -118,7 +122,10 @@ with serve_dist() as base_url, sync_playwright() as p:
  with page.expect_download() as d: page.locator('#minutes-txt').click()
  assert open(d.value.path(),encoding='utf-8').read()==preview
  with page.expect_download() as d: page.locator('#minutes-hwpx').click()
- assert zipfile.ZipFile(d.value.path()).read('Preview/PrvText.txt').decode()==preview
+ with zipfile.ZipFile(d.value.path()) as hwpx:
+  spoken = hwpx.read('Preview/PrvText.txt').decode()
+ assert 'Test Person\tedited statement\nsecond paragraph' in spoken and spoken.count('edited statement') == 1
+ assert 'bad segment secret' in spoken and 'original statement' not in spoken and '근거 00:' not in spoken
  assert 'bad segment secret' in preview and 'original statement' not in preview
  first_card=page.locator('.minutes-cue').first
  first_card.get_by_text('발언자 후보 근거',exact=True).click()
@@ -188,6 +195,7 @@ with serve_dist() as base_url, sync_playwright() as p:
  hw=zipfile.ZipFile(d.value.path()).read('Preview/PrvText.txt').decode()
  with page.expect_download() as d: page.locator('#local-save-txt').click()
  txt=open(d.value.path(),encoding='utf-8').read()
- assert hw==txt and '유인물로 갈음하겠습니다.' in txt and '유인물로 가름하겠습니다.' in txt and '문맥 교정됨' in txt and '2026' in txt
- print('PASS: low confidence visible, edits retain original, personal HWPX/TXT timestamp parity')
+ assert '유인물로 갈음하겠습니다.' in txt and '유인물로 가름하겠습니다.' in txt and '문맥 교정됨' in txt and '2026' in txt
+ assert hw == '발언자 미확인\t유인물로 갈음하겠습니다.'
+ print('PASS: edits retained, HWPX has only speech, TXT retains timestamps and original')
  b.close()

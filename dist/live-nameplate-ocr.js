@@ -33,7 +33,7 @@
     '실장','국장','과장','팀장','소장','본부장','단장','센터장','담당관','주무관','대표이사','부장','원장'
   ];
   const detailedOffice = /^(?:AI)?[가-힣]{1,15}(?:실장|국장|과장|팀장|부장|소장|본부장|단장|센터장|담당관|주무관|대표이사|원장)$/u;
-  const councilLabel = '성남시의회|(?:의회운영|행정교육|경제환경|문화복지(?:체육)?|도시건설|예산결산특별|윤리특별)?위원회|부위원장|위원장|부의장|의장|의원|위원';
+  const councilLabel = '성남시의회|(?:의회운영|행정교육|경제환경|문화복지(?:체육)?|도시건설|예산결산특별|윤리특별)?위원회|부위원장|위원장|부의장|의장|(?:성남시|시)?의원|위원';
   const memberPrefix = new RegExp('^(?:'+councilLabel+')+','u');
   const memberSuffix = new RegExp('(?:'+councilLabel+')+$','u');
   const nodeNameCorrection = typeof module !== 'undefined' && module.exports && typeof require === 'function'
@@ -72,6 +72,23 @@
     return typeof value==='string' ? value.normalize('NFKC').replace(/[^가-힣A-Za-z]/gu,'')
       .replace(/^(?:ai|에이아이)(?=[가-힣])/iu,'AI') : '';
   }
+  function plateParts(line,plate,roster) {
+    let prefix=memberPrefix.exec(plate)?.[0] || '';
+    const suffix=memberSuffix.exec(plate.slice(prefix.length))?.[0] || '';
+    const end=plate.length-suffix.length;
+    // Preserve the visible boundary in '위원 장 … …'. Without the space
+    // or with a full name following the title, keep the chair designation.
+    if (end-prefix.length===2 && prefix.endsWith('위원장') && !prefix.endsWith('부위원장')) {
+      const source=line.normalize('NFKC');
+      const boundary=/위\s*원\s+(?=장)/u.exec(source);
+      if (boundary && hangul(source.slice(0,boundary.index+boundary[0].length))===prefix.slice(0,-1)) {
+        if (roster.includes(plate.slice(prefix.length,end))) return null;
+        prefix=prefix.slice(0,-1);
+      }
+    }
+    const titles=[...new Set((prefix+suffix).match(/부위원장|위원장|부의장|의장/gu))];
+    return titles.length>1 ? null : {name:plate.slice(prefix.length,end),presiding:titles[0]};
+  }
   function hasOneVowelChange(heard, name) {
     if (heard.length!==name.length) return false;
     let changes=0;
@@ -98,17 +115,17 @@
       for (const line of String(text || '').split(/\n/u)) {
         const plate=hangul(line);
         if (!plate) continue;
-        // An office prefix also matters when it appears on the member's own plate.
-        const presiding=plate.match(/^(?:성남시의회)?(부위원장|위원장|부의장|의장)([가-힣]{2,4})?$/u);
-        if (presiding && (!presiding[2] || members.has(presiding[2]))) roles.add(presiding[1]);
         // Strip only known council labels, so a name inside a sentence cannot become a match.
-        const name=members.has(plate) ? plate : plate.replace(memberPrefix,'').replace(memberSuffix,'');
+        const parts=members.has(plate) ? {name:plate} : plateParts(line,plate,roster);
+        if (!parts) { ambiguousLine=true; continue; }
+        const {name,presiding}=parts;
+        if (presiding && (!name || name.length===2 || members.has(name))) roles.add(presiding);
         if (members.has(name) && !staffNames.has(name)) {
           names.set(name,Math.max(confidence,names.get(name) || 0));
           continue;
         }
         const office=officeLabel(line);
-        if (permittedRoles.has(office) || (confidence>=78 && detailedOffice.test(office))) {
+        if (!presiding && (permittedRoles.has(office) || (confidence>=78 && detailedOffice.test(office)))) {
           roles.add(office);
           continue;
         }
@@ -120,7 +137,7 @@
         // A detected desk sign can lose a final consonant or even a character.
         // Static fallback rectangles also cover papers and the audience, so
         // keep those matches to the existing single-vowel rule.
-        const partial=!!regionKey && name.length===2 && confidence>=68;
+        const partial=!presiding && !!regionKey && name.length===2 && confidence>=68;
         const match=matchPlate(name,roster,{excludeNames,allowPartial:partial});
         if (!members.has(match) || staffNames.has(match)) continue;
         if (partial && match.length===3) {
@@ -130,7 +147,7 @@
           if (fragments.get(key).size<2) continue;
         } else if (!regionKey && !hasOneVowelChange(name,match)) continue;
         names.set(match,Math.max(confidence,names.get(match) || 0));
-        if (presiding?.[2]===name) roles.add(presiding[1]);
+        if (presiding) roles.add(presiding);
       }
     }
     const matchedMembers=ambiguousLine ? [] : [...names.keys()];
