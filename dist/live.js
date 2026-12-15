@@ -207,6 +207,7 @@
     const role = typeof speaker.role === 'string' ? speaker.role.trim() : '';
     if (!name && !role) return '발언자 미확인';
     if (cue.speakerConfirmed) return [name,role].filter(Boolean).join(' ') + ' · 확인';
+    if (!name && ['discussion-question','discussion-answer'].includes(speaker.basis) && /^(?:질의자|답변자)$/u.test(role)) return role+' · 추정';
     if (speaker.roleOnly) return role;
     const identity = [name,role].filter(Boolean).join(' ') + (!name ? ' (실명 미확인)' : '');
     const selfIntro = /자기소개|self[_ -]?intro/i.test(String(speaker.method || ''));
@@ -716,7 +717,9 @@
     if (!personalRecord || !localCues.length || !window.CouncilLiveSpeaker?.attribute) return;
     const fillMissing = purpose === 'fill-missing';
     const restoreNameplates = purpose === 'restore-nameplates';
-    if (restoreNameplates && !personalRecord.nameplates.length) return;
+    // Saved player transcripts can establish question and answer roles
+    // without any retained nameplate. Never use this to infer a tab identity.
+    if (restoreNameplates && !personalRecord.nameplates.length && !localCues.some(c=>c.capture==='player' && !hasSpeaker(c))) return;
     const recorded = cue => cue.capture === 'player' || cue.capture === 'tab';
     const confirmed = cue => cue.speakerConfirmed || cue.speaker?.confirmed || cue.source==='minutes_aligned';
     const canFill = cue => recorded(cue) && !provisional(cue) && !confirmed(cue) && !hasSpeaker(cue);
@@ -813,6 +816,11 @@
               cue.source==='minutes_aligned') return cue;
           const candidate = Object.hasOwn(candidates,cue.id) ? candidates[cue.id] : undefined;
           if (window.CouncilLiveMinutes?.personalSpeaker?.(personalKey,cue)) return cue;
+          if (['discussion-question','discussion-answer'].includes(candidate?.basis) &&
+              (!hasSpeaker(cue) || (!cue.speaker.name && ['질의자','답변자'].includes(cue.speaker.role))) &&
+              (!candidate.name || (candidate.basis==='discussion-question' && meeting.members?.includes(candidate.name)))) {
+            return JSON.stringify(cue.speaker)===JSON.stringify(candidate) ? cue : {...cue,speaker:candidate};
+          }
           // Older tabs can have the paired plates but no speaker or just
           // "질의자". Recompute each supported question, never carry to replies.
           if (candidate?.basis==='chair-floor-call' && (!hasSpeaker(cue) || fromSplitNameplate(cue.speaker) ||
@@ -898,7 +906,7 @@
       !observation.roles?.length && meeting?.members?.includes(observation.matchedMembers[0]);
   }
   function visualPlateTouchesCue(observation) {
-    if (!observation?.matchedMembers?.length && !observation?.roles?.length) return false;
+    if (!observation?.split && !observation?.matchedMembers?.length && !observation?.roles?.length) return false;
     const captured = Date.parse(observation.capturedAt);
     return localCues.some(cue=>{
       const start = Date.parse(cue.observedAt);
@@ -1002,7 +1010,12 @@
           return;
         }
         const observation = {capturedAt,matchedMembers,roles,split:row.split===true,usable:row.usable===true};
-        if (!matchedMembers.length && !roles.length && !usableNameplate(observations.at(-1)) && !observations.at(-1)?.matchedMembers?.length) return;
+        // A split view can corroborate the ongoing exchange when both
+        // signs are cropped. It is never a member match. Retain a following
+        // blank solo frame as a boundary when that layout disappears.
+        const prior=observations.at(-1);
+        if (!observation.split && !prior?.split && !matchedMembers.length && !roles.length &&
+            !usableNameplate(prior) && !prior?.matchedMembers?.length) return;
         recordNameplate(observations,observation);
       }});
       if (nameplateLease !== lease) lease.stop?.();

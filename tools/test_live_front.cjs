@@ -674,6 +674,9 @@ async function run() {
   const observation = (offset,names,roles=[],split=false)=>({capturedAt:at(offset),matchedMembers:names,roles,split,usable:true});
   nameCalls.length = 0;
   active.onCue({id:'ocr-cue',start:0,end:5,text:rawName,observedAt:when});
+  firstOcr.options.onObservation(observation(5,[],[],true));
+  assert.equal(speakerInputs.at(-1).at(-1)?.split,true,'keep a split view even when neither desk label was legible');
+  assert.equal(speakerInputs.at(-1).at(-1)?.boundary,true,'the view proves neither an identity nor a title');
   firstOcr.options.onObservation(observation(10,['김옥수'],['소통관'],true));
   assert.ok(nameCalls.every(call=>call.preferredNames.length===0),'split frames do not influence caption spelling');
   assert.equal(latestCaptionSpeaker(),'발언자 미확인');
@@ -957,6 +960,28 @@ async function run() {
     el('live-save').onclick();
     assert.equal(context.exported.speechRows.slice(0,3).map(r=>r.speaker).join('/'),'남가람 의원/남가람 의원/남가람 의원');
     assert.equal(context.exported.speechRows[4].speaker,'수동 확인');
+
+    // A plate can be pushed completely out of view. Reconstruct roles from
+    // the stored exchange even when the earlier player retained no plate.
+    for (const withPlate of [false,true]) {
+      const cachedExchange={...afterCut,id:withPlate?'2877':'2876',scheduledAt:withPlate?'2020-01-08T00:00:00Z':'2020-01-07T00:00:00Z'};
+      const key=JSON.stringify([Date.parse(cachedExchange.scheduledAt),cachedExchange.title]);
+      const rows=[[0,6,'4,500만 원이 날아갔어요.'],[6,14,'이 부분에 대해서 어떻게 생각해요? 행사 예산이 들어갔어요.'],
+          [14,20,'그런데 다 사라졌습니다.'],[20,24,'어떻게 생각해?'],[24,32,'네, 저희가 관련 내용을 검토해서 별도로 보고드리겠습니다.'],
+          [32,36,'어떻게 생각해요?']].map(([start,end,text],i)=>({...cachedRows[0],id:'exchange-'+i,
+            start,end,observedAt:stamp(start),capture:'player',text,rawText:text,flags:i<2?['number']:[],speaker:undefined}));
+      const visual=withPlate ? [1,6.2,11.4,16.6,21.8,27,32.2].map(s=>({capturedAt:stamp(s),matchedMembers:[],roles:['과장'],split:true,usable:false})) : [];
+      saved.set('council-personal-minutes:'+key+':exchange-5:meta',JSON.stringify({speaker:'직접 확인'}));
+      saved.set('council-personal-live:'+key,JSON.stringify({cues:rows,gaps:[],nameplates:visual,origin:Date.parse(stamp(0)),nextId:6}));
+      scheduleData={...scheduleData,meetings:[...scheduleData.meetings,cachedExchange]};
+      await refresh();chooseCommittee(cachedExchange.id);
+      const display=el('live-captions').children.map(r=>r.children[1].children[0].textContent);
+      assert.deepEqual(display.slice(0,4),Array(4).fill('질의자 · 추정'));
+      assert.equal(display[4],withPlate?'과장':'답변자 · 추정');
+      assert.equal(display[5],'직접 확인 · 확인');
+      el('live-save').onclick();
+      assert.equal(Array.from(context.exported.speechRows,r=>r.speaker).join('/'),'질의자/질의자/질의자/질의자/'+(withPlate?'과장':'답변자')+'/직접 확인');
+    }
   }
   {
     const review={...official,id:'2998',title:'소관 안건 설명 위원회',

@@ -56,7 +56,8 @@
       return candidate;
     }
     const confidence=['low','medium','high'].includes(candidate.confidence) ? candidate.confidence : 'low';
-    return {name:'',role,roleOnly:true,confidence,method:'발언 내용에 따른 직책 추정',evidence:[]};
+    const answer=candidate.basis==='discussion-answer' && candidate.roleOnly===true && !candidate.name;
+    return {name:'',role,roleOnly:true,confidence,method:'발언 내용에 따른 직책 추정',evidence:[],...(answer?{basis:candidate.basis}:{})};
   }
   const INTRO_TITLES = /(?:센터장|담당관|주무관|과장|국장|팀장|부장|소장|위원장|의원|위원)(?:\s+[가-힣]{2,4})?\s*입니다/g;
   const QUOTED = /(?:라고|라며|다고)\s*(?:소개|말씀|하셨|했|전했|답했|말했)|[“「『][^”」』]*(?:입니다|의원|위원)[^”」』]*[”」』]/;
@@ -2942,6 +2943,112 @@
           measureSubject.test(lead.words) && lead.amounts.some(amount=>amounts.includes(amount))) apply(lead,[lead.id,prev.id,id]);
     }
   }
+  // Link a specific criticism to a request for an explanation. Role evidence
+  // can stand on its own. Identity needs a separate, current introduction or call.
+  function discussionTurns(meeting,ordered,observations,gaps,result,eligible,boundaries) {
+    const plates=personalPlateIndex(observations)?.plates || [];
+    const impact=/낭비|손실|손해|무산|허비|부실|낙후|지연|사라졌|없어졌|날[아라](?:갔|간|가)|문제점|안된|잘못|소용없|효과가?없|흔적도없이/u;
+    const evaluation=/어떻게(?:생각|판단|평가|보시)(?:해(?:요)?|하세요|합니까|하십니까|하시는지|십니까|나요|시는지|하시나요)?(?:[?？.。!！,，]|$)|(?:이유|경위|원인|대책)(?:가|이|은|는)?(?:뭡니까|뭐죠|뭔가요|무엇입니까)/u;
+    const request=/(?:설명|답변)(?:을|를)?(?:좀)?해주(?:십시오|세요|시죠|시기바랍니다)|(?:어떻게|왜|무슨|언제|이게|그게|이렇게)[^.!?。！？]{0,40}(?:겁니까|건가요|맞습니까|맞아요|할거예요|되죠|됩니까|건데요)[?？.。]?$/u;
+    const responsibility=/(?:주체|주관|주최|담당|책임)[^.!?。！？]{0,16}(?:누구|어디|어느|누가)[^.!?。！？]{0,15}[?？]$/u;
+    const perspective=/(?:제가|본의원|본위원|우리위원회)[^.!?。！？]{0,20}(?:삭감|증액|심의|의결|질의|주문|지적|건의|당부)|(?:저의|제|우리)지역구|(?:해야|계속할|필요)[^.!?。！？]{0,18}(?:되나|있나|할까|맞나)[^.!?。！？]{0,15}(?:생각|의문)|(?:안되겠|곤란하겠|바꿔야|고쳐야)[^.!?。！？]{0,12}(?:싶|생각|봅)/u;
+    const stream=[];
+    let prev=null,proof=null,exchange=null;
+    function reset() { prev=null; proof=null; exchange=null; }
+    function mark(row,anchor) {
+      const existing=result[row.id];
+      if (existing && (existing.name || existing.role!=='질의자' || existing.basis==='discussion-question')) return;
+      const name=proof && row.at>=proof.at && row.end-proof.at<=45000 ? proof.name : '';
+      result[row.id]={name,role:name?'의원':'질의자',basis:'discussion-question',confidence:'low',
+        method:name?'확인된 의원의 연속 지적과 질의 (추정)':'현안 지적과 인접한 평가·설명 요청 (실명 미확인)',
+        evidence:[...new Set([name && proof.id,anchor,row.id].filter(Boolean))]};
+    }
+    for (const {id,cue} of ordered) {
+      const at=captureTime(cue.observedAt),end=at+1000*(number(cue,'end')-number(cue,'start'));
+      const known=result[id],text=eligible(cue)?registeredStaffText(cue):'',words=text.replace(/\s/g,'');
+      if (!text || !(end>at) || gapTouches(cue,cue,gaps) || boundaries.some(t=>t>at && t<end) ||
+          TRANSFER.test(text) || TURN_CHAIR_RE.test(text) || TURN_MEMBER_CLOSING_RE.test(text) ||
+          personalQuoted.test(text) || visualMixed.test(text) || /[?？](?:네|예|저희|맞습니다|그렇습니다)|수고하셨|대신답변|인용|대독/u.test(words) ||
+          known?.role==='의사진행자') { reset(); continue; }
+      if (prev && (!adjacent(prev.cue,cue,gaps,2,0.1) || boundaries.some(t=>t>=prev.end && t<=at))) reset();
+      const seen=coveredPersonalPlates(plates,at,end);
+      const conflict=name=>coveredPersonalPlates(plates,prev?.end??at,end).some(p=>p.conflictingMatch || (p.hasMember && (p.members.length!==1 || p.members[0]!==name)) ||
+        p.roles.some(r=>/위원장|의장/u.test(r)));
+      if (proof && (end-proof.at>45000 || conflict(proof.name) || meeting.members.some(m=>words.includes(m)))) proof=null;
+      const spoken=spokenMember(text);
+      const verified=known?.name && (spoken===known.name || known.basis==='called-plate-question');
+      if (verified && uniqueMember(meeting,known.name) && !conflict(known.name)) {
+        proof={id,at,name:known.name};
+        exchange=null;
+      }
+      if (spoken) { prev={id,cue,at,end,seen}; continue; }
+      if (exchange && end-exchange.at>40000) exchange=null;
+      const topic=measuredValue.test(words) || businessIssue.test(words) || /공사|민원|시설|안전|현장|교통|피해|주민|행사|축제|세금/u.test(words);
+      const fault=impact.test(words);
+      const assessment=topic && (/(?:되면|한다면|을경우)[^.!?。！？]{0,45}(?:할수도|바꿀수|있잖|낫지)|(?:예산|사업|행사|비용)[^.!?。！？]{0,20}차라리[^.!?。！？]{0,20}(?:안하|하지않|말아|낫)/u.test(words) ||
+        (measuredValue.test(words) && /(?:누구|무엇)(?:을|를)위한|(?:목적|취지|효과)[^.!?。！？]{0,20}(?:모르|없|잘못)/u.test(words)));
+      const viewpoint=perspective.test(words) || assessment;
+      const prompt=evaluation.test(words) || request.test(words) || responsibility.test(words) || viewpoint;
+      const reply=!!text.match(TURN_ANSWER_RE) || /저희(?:가|는|부서)|답변드리|검토하겠|조치하겠|처리하겠|(?:제가|저는|우리부서)[^.!?。！？]{0,20}(?:맡|담당|소관|집행|추진|편성|검토)[^.!?。！？]{0,55}(?:하겠습니다|하고있습니다|했습니다)/u.test(words);
+      const ack=/^(?:네|예)[,，.。]?(?:네|예|그렇습니다|맞습니다|알겠습니다)[.。!！]?$/u.test(words);
+      const row={id,cue,at,end,seen,topic,fault,words};
+      const address=words.replace(/(?:위원장|의장)님(?:께서|이|은)(?=[^.!?。！？]{0,24}(?:축사|인사말|참석|방문))/gu,'');
+      if (((reply||ack) && (prompt || /[?？]/u.test(words))) ||
+          (/(?:위원|의원)님|위원장|의장님/u.test(address) && !reply)) { reset(); continue; }
+      if (exchange && (reply || (ack && exchange.side==='question')) && !known?.name && (ack || personalAnswerEnd.test(words))) {
+        if (!known || ['집행부(답변)','답변자'].includes(known.role) && !/불일치|달라/u.test(known.method||'')) {
+          const evidence=[...prev.seen,...seen],ranks=new Set(evidence.flatMap(p=>p.roles));
+          const rank=ranks.size===1 ? captionRank([...ranks][0]) : '';
+          const stable=!ack && rank && seen.some(p=>p.roles.length) && evidence.filter(p=>p.roles.length).length>=2 &&
+            (!exchange.called || exchange.called===rank);
+          result[id]={name:'',role:stable?rank:'답변자',roleOnly:true,basis:'discussion-answer',confidence:'low',
+            method:stable?'직전 질의에 답하는 표현과 직책 명패 일치 (추정)':'질의 직후 응답 표현 (직책 미확인)',evidence:[prev.id,id]};
+        }
+        exchange.side='answer';
+      } else if (!reply && !ack && prompt && (topic || viewpoint || (prev?.topic && prev.fault) || exchange)) {
+        if (!exchange && prev?.backfill) mark(prev,id);
+        mark(row,id);
+        exchange={side:'question',at,id,called:captionRank(words.match(TURN_OFFICIAL_TITLE_RE)?.[0])};
+      } else if (!reply && exchange?.side==='question' && fault && at-exchange.at<=16000) {
+        mark(row,exchange.id);
+      } else {
+        exchange=null;
+        if (!verified && !(topic && fault)) proof=null;
+      }
+      const formal=/[가-힣]니다(?:[,，.。!！]|$)/u.test(words);
+      row.backfill=topic && fault && !reply && !ack && !formal;
+      if (!reply && !ack && (!formal || assessment) && !known?.name && (!known || known.role==='질의자') &&
+          seen.length && seen.every(p=>p.split && !p.hasMember && !p.roles.some(role=>/위원장|의장/u.test(role))) &&
+          !/(?:보고드|인사드|안녕하|소관|저희|[?？].{2,}|^[-–]|[-–](?:네|예))/u.test(words)) {
+        row.prior=prev?.plain && !boundaries.some(t=>t>=prev.end && t<=at) ? prev : null;
+        row.plain=true;
+        row.link=/(?:는데|지만|면서|면|거나|하고|해서|니까|다가|위해|에대해|싶은|하는것은|일단|그래서|도록|하기|지금|다는)[.。]?$/u.test(words);
+        row.continuation=/^(?:또|그리고|그래서|그러니까|그런데|근데|이런|이렇게|그게|여기에|거기에|그부분)/u.test(words);
+        row.emphasis=/(?:잖아|거든|말이야|아니야|아니에요|안돼|안되|문제|봐요|해야지)/u.test(words);
+        row.challenge=/^(?:아|아니|참)?[,，]?(?:이게|이건|그게|이것이)(?:대체|도대체)?(?:뭐야|뭡니까|뭐예요|뭐죠|말이됩니까)[?？.。!！]?$/u.test(words);
+        if (row.prior) row.prior.next=row;
+        if (result[id]?.basis==='discussion-question') stream.push(row);
+      }
+      prev=row;
+    }
+    // The supporting fragments carry a role only, never a person's name.
+    proof=null;
+    for (const anchor of stream) for (const direction of ['prior','next']) {
+      let here=anchor;
+      for (let n=0;n<2;n++) {
+        const next=here[direction];
+        if (!next || Math.max(anchor.end,next.end)-Math.min(anchor.at,next.at)>36000) break;
+        const [a,b]=direction==='prior'?[next,here]:[here,next];
+        const tail=a.words.replace(/[.。]$/u,'');
+        const repeated=Array.from({length:11},(_,i)=>i+6).some(n=>tail.length>=n && b.words.startsWith(tail.slice(-n)));
+        const objection=direction==='next' && (b.challenge && b.next?.topic && a.topic || a.challenge && b.topic && a.prior===anchor);
+        if (a.words===b.words || !(objection || a.link && (a.topic || b.topic || b.continuation || b.emphasis) ||
+            (a.topic && b.topic && repeated) || (direction==='next' && b.continuation && b.topic && (b.emphasis || b.fault)))) break;
+        mark(next,anchor.id);
+        here=next;
+      }
+    }
+  }
   function corroboratedFloor(meeting,cues,observations,gaps,result) {
     if (!/위원회/u.test(clean(meeting.title)) || !Array.isArray(meeting.members) || !Array.isArray(observations)) return;
     const ordered=orderedCues(cues);
@@ -3007,6 +3114,7 @@
         from=end;
       }
     }
+    discussionTurns(meeting,ordered,observations,gaps,result,eligible,[...cuts,...stops]);
   }
 
   function attribute(meeting,cues,observations=[],gaps=[],officeContext) {

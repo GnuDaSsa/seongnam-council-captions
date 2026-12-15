@@ -428,3 +428,36 @@ test('the lower frame edge can recover a clipped three-syllable plaque with exis
     assert.ok(calls<=(split?13:9));
   }
 });
+
+test('two widely spaced title glyphs group on the same desk, with a larger gap remaining separate',()=>{
+  const {detectPlates}=require('../dist/live-nameplate-ocr.js');
+  const width=880,height=495;
+  function panel(gap) {
+    const data=new Uint8ClampedArray(width*height*4);
+    for (const start of [710,732+gap]) {
+      for(let i=0;i<22;i++) for(let j=0;j<24;j++) {
+        if (i>=4 && j>=4 && j<16 || j>=20 && i>=4) continue;
+        data.fill(228,4*((449+j)*width+start+i),4*((449+j)*width+start+i)+3);
+      }
+    }
+    return detectPlates(data,width,height);
+  }
+  assert.equal(panel(44).length,1);
+  assert.equal(panel(76).length,0);
+});
+
+test('a framed title can be retried without making the only readable seat the sole respondent',async()=>{
+  const {readPlates}=require('../dist/live-nameplate-ocr.js');
+  for(const recover of [true,false]) {
+    let calls=0;
+    const row=await readPlates(meeting,[],true,capturedAt,async ([x,y,w,h,a,t])=>{
+      calls++;
+      if(x>.60 && x<.66 && y<.61 && t<100 && recover) return reading('국장',64);
+      if(x>.8 && y<.61 && w>.045) return reading('과장',84);
+      return reading('과징',62);
+    },'left');
+    assert.deepEqual(row.matchedMembers,[]);
+    assert.deepEqual(row.roles.slice().sort(),recover?['과장','국장'].sort():[]);
+    assert.ok(calls<=13);
+  }
+});

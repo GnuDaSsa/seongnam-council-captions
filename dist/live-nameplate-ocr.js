@@ -247,7 +247,9 @@
       if (white[k] && (white[k]<step*.55 || backing(x,y,rx,ry)<.60)) white[k]=0;
     }
     const out=[];
-    const dx=Math.round(unit*.082),dy=Math.round(unit*.019);
+    // Two-syllable office signs leave a wide space between their glyphs.
+    // Only group across this distance on the same dark baseline.
+    const dx=Math.round(unit*.096),dy=Math.round(unit*.019);
     for(let i=0;i<white.length;i++) {
       if(!white[i]) continue;
       const q=[i]; white[i]=0;
@@ -313,6 +315,7 @@
     }
     const fallback=divided ? splitRegions : [...singleRegions,...splitRegions.slice(0,4)];
     const readings=[], pending=[];
+    const titleSeats=new Set();
     let sign;
     const read=async (region,detected=true)=>{
       if (readings.length>=fallback.length) return false;
@@ -324,6 +327,9 @@
     const current=()=>{
       const row=observation(meeting,readings,divided,capturedAt);
       if (!divided && boxes.length>1) row.usable=false;
+      // The overview includes two seats. Seeing one title alone must not
+      // make that person the default respondent for the whole exchange.
+      if (framed && titleSeats.size<2 && row.roles.length===1) row.roles=[];
       return row;
     };
     const complete=()=>{
@@ -376,10 +382,19 @@
       // layout. Text in an office crop cannot contribute a member identity.
       const titles=left ? [[.619,.593,.049,.038,0,105],[.8075,.596,.039,.031,-3,110]] :
         [[.150,.593,.049,.038,0,105],[.3385,.596,.039,.031,-3,110]];
-      for (const area of titles) {
+      // Try each desk once before spending any spare calls on wider
+      // margins and the lower contrast of the small overview nameplates.
+      const offset=left ? 0 : .469;
+      for (const [seat,area] of [[0,titles[0]],[1,titles[1]],
+          [1,[.8075-offset,.593,.049,.038,-3,110]],
+          [0,[.6165-offset,.590,.043,.047,-2,92]],
+          [0,[.616-offset,.592,.050,.041,0,92]],
+          [0,[.6165-offset,.590,.043,.047,0,92]]]) {
+        if (titleSeats.has(seat)) continue;
         if (!await read(area,false)) return current();
-        const index=readings.length-1;
-        if (!officeRoles.includes(officeLabel(readings[index].text))) readings[index]={text:'',confidence:0};
+        const index=readings.length-1, r=readings[index];
+        if (r.confidence>=35 && officeRoles.includes(officeLabel(r.text))) titleSeats.add(seat);
+        else readings[index]={text:'',confidence:0};
       }
       if (current().matchedMembers.length===1 && current().roles.length) return current();
     }
@@ -435,7 +450,10 @@
       }
       if (pending.length && complete()) return current();
     }
-    for (const region of fallback) if (!await read(region,false)) break;
+    for (const region of fallback) {
+      if (framed && region[1]+region[3]>.82) continue;
+      if (!await read(region,false)) break;
+    }
     return current();
   }
 
