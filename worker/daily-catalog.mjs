@@ -18,9 +18,9 @@ export async function readScheduleMirror(date, fetcher = fetch) {
   return catalog;
 }
 
-export function createDailyCatalog({load, mirror, seed, datedSeeds = [], clock = Date.now}) {
+export function createDailyCatalog({load, mirror, seed, datedSeeds = [], clock = Date.now, enrich = c => c}) {
   const dates = [seed, ...datedSeeds];
-  const cacheRevision = 2;
+  const cacheRevision = 3;
   let current, pending;
   const cacheKey = date => 'council-schedules/day/' + date;
   const officialId = id => /^[1-9]\d{0,11}$/.test(id);
@@ -61,7 +61,7 @@ export function createDailyCatalog({load, mirror, seed, datedSeeds = [], clock =
     // Keep source rosters by committee, independently of recent ID discovery.
     const byId = new Map([...seed.meetings,...(recent?.meetings || [])].map(m => [m.id,m]));
     try {
-      const catalog = await load(date, [...byId.values()], new Date(now));
+      const catalog = await enrich(await load(date, [...byId.values()], new Date(now)));
       if (!valid(catalog,date)) throw Error('Invalid official calendar');
       try { await save(bucket,catalog,previous,now); } catch { /* Source data is still usable. */ }
       return {catalog, until:now + refreshInterval(catalog)};
@@ -69,12 +69,12 @@ export function createDailyCatalog({load, mirror, seed, datedSeeds = [], clock =
       let copy;
       try { copy = await mirror?.(date); } catch { /* Mirrors may be unreachable with the council. */ }
       if (valid(copy,date)) {
-        const catalog={...copy,cached:true};
+        const catalog=await enrich({...copy,cached:true});
         try { await save(bucket,catalog,previous,now); } catch {}
         return {catalog,until:now + refreshInterval(catalog)};
       }
       if (!fallback) throw err;
-      return {catalog:{...fallback, cached:true}, until:now + 30000};
+      return {catalog:await enrich({...fallback, cached:true}), until:now + 30000};
     }
   }
   async function today(bucket) {

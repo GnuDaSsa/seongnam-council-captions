@@ -8,6 +8,7 @@ class Element {
     this.handlers[name]=previous ? (...args)=>{previous(...args); fn(...args);} : fn;
   }
   append(...items) { this.children.push(...items); }
+  after(item) { if (item.id) ids.set(item.id,item); }
   replaceChildren(...items) { this.children=items; }
   querySelector() { return this.child ||= new Element(); }
   querySelectorAll(selector) {
@@ -723,6 +724,36 @@ async function run() {
   assert.equal(sessions.at(-1).kind,'tab');
   active.onCue({id:'tab-after-player',start:0,end:5,text:'공유 탭 발언',observedAt:when+1000});
   assert.equal(speakerInputs.at(-1).length,0,'tab capture does not reuse stored player OCR from the same meeting');
+  const budget={...official,id:'2895',title:'예산결산특별위원회',members:[],staffRoster:[],
+    officialPage:'https://cast.sncouncil.go.kr/live/flashPlayer.jsp?live_no=2895',
+    playlist:'https://cast.sncouncil.go.kr:4443/live/ch1.sdp/playlist.m3u8'};
+  scheduleData={...scheduleData,meetings:[...scheduleData.meetings,budget]};
+  await refresh();
+  chooseCommittee(budget.id);
+  const beforeRoster=ocrSessions.length;
+  player.handlers.playing();
+  const audio=active;
+  assert.equal(ocrSessions.length,beforeRoster,'empty roster does not consume the OCR lease');
+  assert.match(el('live-plate-state').textContent,/명단/);
+  const applyMembers=async members=>{
+    scheduleData={...scheduleData,meetings:scheduleData.meetings.map(item=>item.id===budget.id ? {...item,members} : item)};
+    await refresh();
+  };
+  await applyMembers(['김가나']);
+  assert.equal(ocrSessions.length,beforeRoster+1,'a late roster starts the reader on the current video');
+  const oldReader=ocrSessions.at(-1);
+  await applyMembers(['박다라']);
+  assert.equal(oldReader.stops,1);
+  assert.equal(ocrSessions.length,beforeRoster+2,'a changed roster replaces the active reader');
+  assert.deepEqual([...ocrSessions.at(-1).options.meeting.members],['박다라']);
+  oldReader.options.onError('늦은 오류');
+  assert.equal(ocrSessions.at(-1).stops,0);
+  ocrSessions.at(-1).options.onError('읽기 실패');
+  assert.match(el('live-plate-state').textContent,/명패/);
+  assert.equal(active,audio,'a reader failure and roster replacement leave audio capture intact');
+  audio.onCue({id:'post-error',start:0,end:4,text:'오류 이후에도 이어지는 발언입니다.',observedAt:Date.now()});
+  assert.match(el('live-captions').allText,/오류 이후에도/);
+  assert.equal(latestCaptionSpeaker(),'발언자 미확인');
   context.window.CouncilLiveSpeaker = require('../dist/live-speaker.js');
   context.window.CouncilLiveNameplates = undefined;
   const discussion = {...meeting('2878','경제환경위원회'),

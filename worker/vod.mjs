@@ -248,7 +248,7 @@ function liveRosterForVod(html,date,sittings) {
   return {title:heading,liveMeetingId:m.id,members:m.members,memberSource:m.memberSource,staffRoster:m.staffRoster || []};
 }
 
-export async function resolveVod(request, fetcher=fetch, index, sittings=[], rosters, registry) {
+export async function resolveVod(request, fetcher=fetch, index, sittings=[], rosters, registry, enrichMembers=row=>row) {
   if (request.method !== 'GET') return json(405,{error:'method_not_allowed'});
   let url;
   try { url = new URL(request.url); } catch { return json(400,{error:'invalid_request'}); }
@@ -258,7 +258,7 @@ export async function resolveVod(request, fetcher=fetch, index, sittings=[], ros
     return json(400,{error:'invalid_id'});
   const id=values[0];
   const indexed=index?.get(id);
-  if (indexed) return json(200,withPriorVodRoster({...indexed,members:indexed.members || [],cues:[]},rosters,registry));
+  if (indexed) return json(200,enrichMembers(withPriorVodRoster({...indexed,members:indexed.members || [],cues:[]},rosters,registry)));
   const officialPage=castPage(id);
   const controller=new AbortController();
   let timer;
@@ -276,7 +276,8 @@ export async function resolveVod(request, fetcher=fetch, index, sittings=[], ros
       const roster=liveRosterForVod(html,date,sittings);
       const meeting={id,title,date,officialPage,playlist,members:[],...roster,cues:[]};
       const prior=withWrittenPriorVodRoster(meeting,rosters);
-      const selected=prior!==meeting && transcriptPageMatches(html,id) && transcriptTurns(transcriptChapters(html)).length ? meeting : prior;
+      const hasTranscript=transcriptPageMatches(html,id) && transcriptTurns(transcriptChapters(html)).length;
+      const selected=hasTranscript ? meeting : enrichMembers(prior);
       return json(200,withRegisteredVodStaff(selected,archiveRosterBody(meeting),date,rosters,registry));
     })();
     return await Promise.race([task,timeout]);

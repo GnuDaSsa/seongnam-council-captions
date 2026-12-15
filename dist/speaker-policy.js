@@ -63,7 +63,7 @@
           url:'https://www.sncouncil.go.kr/kr/news/bbsLaw.do?flag=&key=ba8979de01935510fd52841190bc27229448bccfa429b22275a4e9a5c4d0c4a2ec48baaeae9a9d24&keyword=&pageNum=2&reform=view'}),
       ]),
     }),
-    version: '2026-12-07.6',
+    version: '2026-12-15.1',
     turnBreakSeconds: 45,
     turnPlateWindowMs: 90_000,
     turnMaxAgeSeconds: 1200,

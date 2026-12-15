@@ -1022,18 +1022,21 @@
     if (ballot || voteCall) return {name:'',role:'의사진행자',confidence:'medium',basis:'committee-vote-procedure',
       method:'표결 실시를 알리거나 위원에게 거수를 요청한 진행 문구 (실명 미확인)',evidence:[idOf(cue)]};
   }
-  const personalTitleSuffixes = ['본부장','센터장','담당관','실장','과장','국장','팀장','소장'];
+  const personalTitleSuffixes = ['본부장','센터장','담당관','실장','과장','국장','팀장','소장','부장','단장','주무관','대표이사','원장'];
   const personalExactTitles = ['소통관','공보관','감사관','재난안전관'];
   const personalTitleWords = [...personalTitleSuffixes,...personalExactTitles].join('|');
-  const personalAddress = /^(?:(?:네|예|자|그러면|그럼|저기)[,，.\s]+){0,2}([가-힣]+(?:\s+[가-힣]+){0,2}?)님[,，\s]+(.+)$/u;
+  const personalAddress = /^(?:(?:네|예|자|그러면|그럼|저기)[,，.\s]+){0,2}((?:AI\s*)?[가-힣]+(?:\s+[가-힣]+){0,2}?)님[,，\s]+(.+)$/u;
   const personalHandoff = /^(?:(?:이\s*부분(?:은|에\s*대해)|이\s*질문(?:에|에는))\s*)?(?:답변|설명)(?:을)?\s*(?:한번\s*)?해\s*(?:주십시오|주시기\s*바랍니다|주세요)[.!。！]?$/u;
   const personalQuestionEnd = /(?:인가요|나요|가요|신가요|세요|어떠세요)$/u;
   const personalAnswerEnd = /(?:습니다|입니다|맞습니다|아닙니다|겠습니다|해요|있어요|없어요|됐어요|했어요|예요|이에요|거예요)[.!。！]?$/u;
   const personalQuoted = /["“”‘’「」『』]|(?:라고|라며|냐고|다고)\s*(?:묻|말|질문|답변|하셨|했습|해\s*달)/u;
   const personalStaffAddress = new RegExp(`(?:${personalTitleWords})님`,'u');
+  function officeSpeech(value) {
+    return clean(value).replace(/(?:A\s*I|에이\s*아이)(?=\s*[가-힣])/giu,'AI');
+  }
   function personalTitle(value) {
-    const title = clean(value).replace(/\s/g,'');
-    return /^[가-힣]{2,24}$/u.test(title) &&
+    const title = officeSpeech(value).replace(/\s/g,'');
+    return /^(?:AI)?[가-힣]{2,24}$/u.test(title) && !/(?:위원장|의장)$/u.test(title) &&
       (personalExactTitles.includes(title) || personalTitleSuffixes.some(suffix=>title.endsWith(suffix))) ? title : '';
   }
   function samePersonalTitle(left,right) {
@@ -1048,7 +1051,7 @@
   function addressForPersonalQuestion(cue) {
     const text = textOf(cue);
     if (uncertain(cue) || QUOTED.test(text) || personalQuoted.test(text) || TRANSFER.test(text)) return null;
-    const direct = text.match(personalAddress), title = direct && personalTitle(direct[1]);
+    const direct = officeSpeech(text).match(personalAddress), title = direct && personalTitle(direct[1]);
     if (!title) return null;
     const words = direct[2];
     if (personalStaffAddress.test(words) || /(?:위원장|의원|위원)님|대신|아니\s*그게/u.test(words) ||
@@ -1070,6 +1073,7 @@
     if (!rows.length) return null;
     const plates = rows.filter(row=>!row.interrupted).map(row=>({
       time:captureTime(row.capturedAt),split:row.split===true,
+      verifiedSolo:row.usable===true || (row.boundary!==true && row.matchedMembers?.length===1),
       members:Array.isArray(row.visibleMembers) ? row.visibleMembers : (Array.isArray(row.matchedMembers) ? row.matchedMembers : []),
       hasMember:row.hasMember===true || !!row.visibleMembers?.length || !!row.matchedMembers?.length,
       roles:Array.isArray(row.roles) ? row.roles : []
@@ -1094,6 +1098,40 @@
     while (last<plates.length && plates[last].time<end) last++;
     return plates.slice(low,last);
   }
+  // Only the latest uninterrupted run can anchor a split-screen question.
+  // Two sightings on opposite sides of a cut are not ten seconds of evidence.
+  function sustainedSplitName(indexed, covered, gaps, independentMs, nearMs) {
+    if (!covered || indexed.plates.length<2) return '';
+    const {at,end}=covered;
+    let from=end-(policy.turnPlateWindowMs || 90_000);
+    for (const t of indexed.interruptions) {
+      if (t<from || t>=end) continue;
+      if (t>=at) return '';
+      from=t+1;
+    }
+    for (const gap of gaps) {
+      // Backlog skips audio chunks while the camera reader continues sampling.
+      if (gap?.reason==='backlog' || !(captureTime(gap?.start)<end)) continue;
+      const until=gap?.end==null ? Infinity : captureTime(gap.end);
+      if (until>at) return '';
+      if (until>from) from=until;
+    }
+    const rows=coveredPersonalPlates(indexed.plates,from,end);
+    const latest=rows.at(-1);
+    if (!latest || latest.time<at-nearMs) return '';
+    const name=latest.members[0];
+    let first=latest.time;
+    for (let i=rows.length-1;i>=0;i--) {
+      const row=rows[i];
+      if (!row.split || row.members.length!==1 || row.members[0]!==name ||
+          row.roles.length>1 || row.roles.some(role=>/위원장|의장/u.test(role)) || first-row.time>15_000) {
+        if (row.time>=at) return '';
+        break;
+      }
+      first=row.time;
+    }
+    return latest.time-first>=independentMs ? name : '';
+  }
   function personalPlateTitle(plates, solo) {
     let observed='';
     for (const row of plates) {
@@ -1117,10 +1155,13 @@
       const existing = result[id], prior = ordered[index-1], question = questions[index-1], called = question?.title;
       const weakReply = existing && !existing.name && (existing.role==='답변자' ||
         /^(?:직전 질의 또는 자기소개에 바로 이어진 응답 표현|직책을 호칭한 질문 뒤 바로 이어진 답변 cue)/u.test(existing.method));
-      if (existing && !weakReply) continue;
       const text = textOf(cue);
-      const spoken = text.match(/^(?:(?:네|예|저는)[,，.\s]+){0,2}([가-힣]+(?:\s+[가-힣]+){0,2}?)\s*입니다(?:[.!。！]|$)/u);
+      const spoken = officeSpeech(text).match(/^(?:(?:네|예|저는)[,，.\s]+){0,2}((?:AI\s*)?[가-힣]+(?:\s+[가-힣]+){0,2}?)\s*입니다(?:[.!。！]|$)/u);
       const introduced = spoken ? personalTitle(spoken[1]) : '';
+      // Preserve stronger evidence. An explicitly spoken office and matching plate
+      // may expand a generic rank (e.g. 국장) without inferring a person's name.
+      if (existing && !weakReply && !(introduced && !existing.name &&
+          samePersonalTitle(existing.role,introduced) && /직책 자기소개/u.test(existing.method || ''))) continue;
       if (!personalAnswer(text,cue,!called && introduced)) continue;
       const covered = indexed.forCue(cue);
       if (!covered || gapTouches(cue,cue,gaps) || crossesVisualBoundary(interruptions,covered.at,covered.end)) continue;
@@ -1253,6 +1294,7 @@
   const TURN_SHORT_ACK_RE = /^(?:네|예|아니요|아니오|맞아요|그렇죠|네,\s*네|예,\s*예)[.!?,\s]*$/;
   const TURN_BRIEF_VOCATIVE_ACK_RE = /^(?:(?:네|예|아니)[,.\s]+)?[가-힣]{0,8}?(?:과장|국장|소장|팀장|부장|센터장|담당관|공보관|감사관|소통관|사업소장)님(?:[,.\s]*(?:고생\s*많으십니다|감사합니다|안녕하세요|안녕하십니까))?[.!?,\s]*$/;
   const TURN_BARE_CLOSING_RE = /^(?:(?:네|예)[,.\s]+)?이상입니다[.!?,\s]*$/;
+  const TURN_REQUEST_REPLY_RE = /(?:답변|설명|대답|말씀)(?:을|를)?\s*(?:(?:해|하여)\s*주(?:시기\s*바랍니다|세요|십시오|시죠)|부탁(?:드리겠습니다|드립니다))[.。!！\s]*$/u;
   // Another speaker asking for the floor inside the current turn. Humble forms are the answering official.
   const TURN_FLOOR_REQUEST_RE = /(?:말씀|발언|질의|질문|한\s*?마디|얘기|의견)(?:을|를)?\s*(?:좀\s*|한번\s*|한\s*번\s*|만\s*|잠깐\s*)*(?:해도|드려도)\s*(?:될까요|되겠습니까|되겠어요|돼요|괜찮)|정회.{0,12}요청|의사\s*진행\s*발언|위원장님[,.\s]*(?:잠깐|저\s|의사|발언)|제가\s*(?:끼어|잠깐\s*말씀)/;
   const TURN_OFFICIAL_FLOOR_RE = /드려도|설명|보충|답변/;
@@ -1722,7 +1764,9 @@
       if (state.mode === 'turn' && state.member && personalIndex &&
           (state.memberMethod === '분할 화면 명패(10초+)·DB 대조 기반 질의 턴' || state.memberMethod === '단독 화면 명패·DB 대조 기반 질의 턴')) {
         const coveredNow = personalIndex.forCue ? personalIndex.forCue(cue) : null;
-        if (coveredNow && Array.isArray(personalIndex.plates) && personalIndex.plates.length) {
+        if (state.memberMethod === '분할 화면 명패(10초+)·DB 대조 기반 질의 턴') {
+          if (sustainedSplitName(personalIndex,coveredNow,gaps,independentMs,15_000)!==state.member) resetTurn();
+        } else if (coveredNow && Array.isArray(personalIndex.plates) && personalIndex.plates.length) {
           const cueAt = coveredNow.at, cueEnd = coveredNow.end;
           const nearby = personalIndex.plates.filter(row => row.time >= cueAt - 15_000 && row.time <= cueEnd);
           const ownPlates = nearby.filter(row => row.members.length === 1 && row.members[0] === state.member);
@@ -1763,45 +1807,27 @@
         let plateMember = '', plateMethod = '';
         const covered = personalIndex.forCue ? personalIndex.forCue(cue) : null;
         if (covered && covered.plates.length && !crossesVisualBoundary(personalIndex.interruptions || [], covered.at, covered.end)) {
-          const soloValid = covered.plates.every(row => !row.split && !row.roles.length && row.members.length === 1);
+          const soloValid = covered.plates.every(row => row.verifiedSolo && !row.split && !row.roles.length && row.members.length === 1);
           const names = [...new Set(covered.plates.map(row => row.members[0]))];
           if (soloValid && names.length === 1 && uniqueMember(meeting, names[0])) {
             plateMember = names[0];
             plateMethod = '단독 화면 명패·DB 대조 기반 질의 턴';
           }
         }
-        if (!plateMember && covered && Array.isArray(personalIndex.plates) && personalIndex.plates.length >= 2) {
-          const cueAt = covered.at, cueEnd = covered.end;
-          const windowStart = cueEnd - 90_000;
-          // Audio-only Whisper backlog gaps skip audio chunks while video nameplate OCR keeps running uninterrupted.
-          const visualGaps = gaps.filter(g => g?.reason !== 'backlog');
-          const recent = personalIndex.plates.filter(row => row.time >= windowStart && row.time <= cueEnd &&
-            !crossesVisualBoundary(personalIndex.interruptions || [], row.time, cueEnd) &&
-            !visualGaps.some(g => captureTime(g.start) < Math.max(row.time, cueEnd) && (g.end == null || captureTime(g.end) > Math.min(row.time, cueAt))));
-          const withMembers = recent.filter(row => row.members.length > 0);
-          const splitMembers = withMembers.filter(row => row.split);
-          if (splitMembers.length >= 2 && withMembers.every(row => row.members.length === 1)) {
-            const names = [...new Set(withMembers.map(row => row.members[0]))];
-            const lastPlateTime = withMembers.at(-1).time;
-            const lastSplitTime = splitMembers.at(-1).time;
-            const span = lastSplitTime - splitMembers[0].time;
-            // Require a split plate overlapping the cue or within one OCR tick before it.
-            const touchesNear = lastSplitTime >= cueAt - 6_500;
-            const cutAway = recent.some(row => row.time > lastPlateTime && row.time <= cueEnd && !row.split && !row.members.length && !row.roles.length);
-            const chairVisible = recent.some(row => row.time >= cueAt - 6_500 && row.time <= cueEnd &&
-              (row.roles || []).some(r => /위원장|의장/.test(r)));
-            if (names.length === 1 && uniqueMember(meeting, names[0]) && span >= independentMs && touchesNear && !cutAway && !chairVisible) {
-              plateMember = names[0];
-              plateMethod = '분할 화면 명패(10초+)·DB 대조 기반 질의 턴';
-            }
+        if (!plateMember) {
+          const splitName=sustainedSplitName(personalIndex,covered,gaps,independentMs,6_500);
+          if (splitName && uniqueMember(meeting,splitName)) {
+            plateMember = splitName;
+            plateMethod = '분할 화면 명패(10초+)·DB 대조 기반 질의 턴';
           }
         }
         const addressesMember = TURN_ADDRESS_MEMBER_RE.test(text) && !/존경하는|동료/.test(text);
         const selfAddressedPlate = Boolean(plateMember) && new RegExp(escapeRegExp(plateMember) + '\\s*(?:이\\s*)?(?:의원|위원)님').test(text);
         if (plateMember && !hasOtherMember(cue, meeting, plateMember) && !selfAddressedPlate && !addressesMember) {
-          const askCount = askHits(text) + (text.match(TURN_VOCATIVE_RE) || []).length;
+          const askCount = askHits(text) + (addressForPersonalQuestion(cue)?.question ? 1 : 0);
           const ansCount = TURN_MEMBER_SPEECH_RE.test(text) ? 0 : (text.match(TURN_ANSWER_RE) || []).length;
-          if (askCount >= 1 && askCount > ansCount) {
+          if (askCount >= 1 && !ansCount && !TURN_MEMBER_CLOSING_RE.test(text) &&
+            !TURN_BRIEF_VOCATIVE_ACK_RE.test(text) && !personalQuoted.test(text)) {
             openTurn(plateMember, id, plateMethod, start);
             state.hasAskedQuestion = true;
           }
@@ -1968,7 +1994,7 @@
         } else if (state.lastSide === 'Q') {
           // Never blindly flip Q -> A (과장/실장) on a '?' ending when there is zero executive answer evidence;
           // a member frequently continues their own declarative statement after a rhetorical or multi-chunk question.
-          if (!state.lastText.trim().endsWith('?')) {
+          if (!/[?？]$/u.test(state.lastText.trim()) && !TURN_REQUEST_REPLY_RE.test(state.lastText)) {
             side = 'Q';
             weak = true;
           }

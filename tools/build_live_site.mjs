@@ -55,6 +55,8 @@ if (!/^[A-Za-z0-9_-]{43}$/.test(publicKey)) throw Error('Invalid Ed25519 public 
 const worker = await readFile(join(root, 'worker/captions.mjs'), 'utf8');
 const reportSource = await readFile(join(root,'worker/reports.mjs'),'utf8');
 const scheduleSource = await readFile(join(root,'worker/schedule.mjs'),'utf8');
+const directorySource = await readFile(join(root,'worker/member-directory.mjs'),'utf8');
+const memberSnapshot = JSON.parse(await readFile(join(root,'worker/council-members.json'),'utf8'));
 const dailySource = await readFile(join(root,'worker/daily-catalog.mjs'),'utf8');
 const datedSeeds = JSON.parse(await readFile(join(root,'worker/schedule-seeds.json'),'utf8'));
 const vodResolver = await readFile(join(root,'worker/vod.mjs'),'utf8');
@@ -73,13 +75,14 @@ const speakerRegistry = 'const speakerModel = (() => { const window = {}, module
 const siteConfig = JSON.stringify({assets, meetings:catalog.meetings, archiveMeetings:archiveCatalog.meetings, publicKey});
 await mkdir(join(dist, 'server'), {recursive:true});
 await writeFile(join(dist, 'server/index.js'), worker + '\nconst reportHandler = (()=>{\n' + reportSource.replace(/^export /gm,'') + '\nreturn handleCaptionReports;})();\n' + vodResolver + '\n' + archiveSource + '\n' + speakerRegistry +
+  directorySource.replace(/^export /gm,'') + '\nconst memberSnapshot='+JSON.stringify(memberSnapshot)+';\n' +
   'const dailyCatalog=(()=>{\n' + scheduleSource.replace(/^export /gm,'') + '\n' + dailySource.replace(/^export /gm,'') +
-  '\nreturn createDailyCatalog({load:(date,roster,now)=>loadOfficialSchedule(date,fetch,roster,now),mirror:readScheduleMirror,seed:' + JSON.stringify(catalog) + ',datedSeeds:' + JSON.stringify(datedSeeds) + '});})();\n' +
+  '\nreturn createDailyCatalog({load:(date,roster,now)=>loadOfficialSchedule(date,fetch,roster,now),mirror:readScheduleMirror,enrich:c=>loadCouncilDirectory(c,memberSnapshot),seed:' + JSON.stringify(catalog) + ',datedSeeds:' + JSON.stringify(datedSeeds) + '});})();\n' +
   'const vodIndex = new Map('+JSON.stringify(vodIndex)+'.map(row => [row.id,row]));\n' +
   'const vodRosters='+JSON.stringify(vodRosters)+';\n' +
   'const registeredVodStaff='+JSON.stringify(registeredStaff)+';\n' +
   'const siteConfig='+siteConfig+';\n' +
   'const decodeAsset=path=>Object.hasOwn(siteConfig.assets,path) ? Uint8Array.from(atob(siteConfig.assets[path].body),c=>c.charCodeAt(0)) : null;\n' +
   'const vodArchiveMirror=createVodArchiveMirror({readSeed:async()=>JSON.parse(new TextDecoder().decode(decodeAsset(' + JSON.stringify(seedPath) + '))),readLocalFile:async name=>decodeAsset(' + JSON.stringify(filesPath) + '+name)});\n' +
-  'export default createSite({...siteConfig, dailyCatalog, reportHandler, vodArchiveMirror, attributeSpeakers:speakerModel.attribute, validateAcousticProof:speakerModel.acousticProof, validatePodiumProof:speakerModel.podiumProof, resolveArchiveVideo:req => resolveVod(req,fetch,vodIndex,siteConfig.meetings,vodRosters,registeredVodStaff), resolveArchiveTranscript:req => resolveVodTranscript(req,fetch)});\n');
+  'export default createSite({...siteConfig, dailyCatalog, reportHandler, vodArchiveMirror, attributeSpeakers:speakerModel.attribute, validateAcousticProof:speakerModel.acousticProof, validatePodiumProof:speakerModel.podiumProof, resolveArchiveVideo:req => resolveVod(req,fetch,vodIndex,siteConfig.meetings,vodRosters,registeredVodStaff,row=>directoryForVod(row,memberSnapshot)), resolveArchiveTranscript:req => resolveVodTranscript(req,fetch)});\n');
 console.log('Packaged', Object.keys(assets).length, 'assets and', catalog.meetings.length, 'meetings');

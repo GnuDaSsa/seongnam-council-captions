@@ -23,14 +23,16 @@
     [58/855,364/482,119/855,50/482], [622/855,387/482,119/855,50/482]
   ];
   const singleRegions = [
+    // Budget committee, center desk (2895) and the angled desk in VOD 5633 at 03:48.
+    [496/1280,662/720,214/1280,58/720,0,158], [281/1080,510/608,128/1080,54/608,-8,150],
     [0.075,0.680,0.245,0.222], [0.380,0.735,0.305,0.193],
     [106/1280,458/720,111/1280,58/720]
   ];
   const officeRoles = [
     '소통관','공보관','감사관','재난안전관','위원장','부위원장','의장','부의장','전문위원','사무국장',
-    '실장','국장','과장','팀장','소장','본부장','단장','센터장','담당관','주무관'
+    '실장','국장','과장','팀장','소장','본부장','단장','센터장','담당관','주무관','대표이사','부장','원장'
   ];
-  const detailedOffice = /^[가-힣]{1,15}(?:실장|국장|과장|팀장|부장|소장|본부장|단장|센터장|담당관|주무관|대표이사)$/u;
+  const detailedOffice = /^(?:AI)?[가-힣]{1,15}(?:실장|국장|과장|팀장|부장|소장|본부장|단장|센터장|담당관|주무관|대표이사|원장)$/u;
   const councilLabel = '성남시의회|(?:의회운영|행정교육|경제환경|문화복지(?:체육)?|도시건설|예산결산특별|윤리특별)?위원회|부위원장|위원장|부의장|의장|의원|위원';
   const memberPrefix = new RegExp('^(?:'+councilLabel+')+','u');
   const memberSuffix = new RegExp('(?:'+councilLabel+')+$','u');
@@ -66,6 +68,10 @@
   function hangul(value) {
     return typeof value==='string' ? value.normalize('NFKC').replace(/[^가-힣]/gu,'') : '';
   }
+  function officeLabel(value) {
+    return typeof value==='string' ? value.normalize('NFKC').replace(/[^가-힣A-Za-z]/gu,'')
+      .replace(/^(?:ai|에이아이)(?=[가-힣])/iu,'AI') : '';
+  }
   function hasOneVowelChange(heard, name) {
     if (heard.length!==name.length) return false;
     let changes=0;
@@ -82,7 +88,7 @@
     const roster=[...members];
     const staffNames=new Set((meeting.staffRoster || []).map(row=>hangul(row?.name)));
     const permittedRoles=new Set([...officeRoles,...(meeting.staffRoster || [])
-      .map(row=>hangul(row?.role)).filter(role=>role.length>=2 && role.length<=18)]);
+      .map(row=>officeLabel(row?.role)).filter(role=>role.length>=2 && role.length<=18)]);
     const matchMember=root.CouncilNameCorrection?.matchMember || nodeNameCorrection?.matchMember;
     const names=new Map(), roles=new Set();
     let ambiguousLine=false;
@@ -91,14 +97,18 @@
       for (const line of String(text || '').split(/\n/u)) {
         const plate=hangul(line);
         if (!plate) continue;
+        // An office prefix also matters when it appears on the member's own plate.
+        const presiding=plate.match(/부위원장|위원장|부의장|의장/u);
+        if (presiding) roles.add(presiding[0]);
         // Strip only known council labels, so a name inside a sentence cannot become a match.
         const name=members.has(plate) ? plate : plate.replace(memberPrefix,'').replace(memberSuffix,'');
         if (members.has(name)) {
           names.set(name,Math.max(confidence,names.get(name) || 0));
           continue;
         }
-        if (permittedRoles.has(plate) || (confidence>=78 && detailedOffice.test(plate))) {
-          roles.add(plate);
+        const office=officeLabel(line);
+        if (permittedRoles.has(office) || (confidence>=78 && detailedOffice.test(office))) {
+          roles.add(office);
           continue;
         }
         if (roster.filter(member=>plate.includes(member)).length>1) {
@@ -112,7 +122,7 @@
         }
       }
     }
-    const matchedMembers=[...names.keys()];
+    const matchedMembers=ambiguousLine ? [] : [...names.keys()];
     const split=!!divided;
     const usable=!split && !ambiguousLine && !roles.size && matchedMembers.length===1 && names.get(matchedMembers[0])>=68;
     return {capturedAt,matchedMembers,roles:[...roles],split,usable};

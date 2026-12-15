@@ -730,10 +730,28 @@
     syncPersonal(null,true);
     if (rescore) render(currentRows());
   }
+  // Keep a missing roster or reader failure distinct from audio capture errors.
+  let plateState;
+  function showPlateState(message) {
+    if (!plateState && message) {
+      const anchor = el('caption-status');
+      if (!anchor?.after) return;
+      plateState = document.createElement('p');
+      plateState.id = 'live-plate-state';
+      plateState.className = 'caption-status';
+      plateState.setAttribute('role','status');
+      anchor.after(plateState);
+    }
+    if (plateState) {
+      plateState.textContent = message;
+      plateState.hidden = !message;
+    }
+  }
   function stopNameplates() {
     const lease = nameplateLease;
     nameplateLease = null;
-    lease?.stop?.();
+    showPlateState('');
+    try { lease?.stop?.(); } catch (_) { /* The reader cannot interrupt audio capture. */ }
     if (!lease) return;
     const observations = lease.record.nameplates;
     const previous = observations.at(-1);
@@ -744,18 +762,28 @@
   }
   function startNameplates() {
     const observe = window.CouncilLiveNameplates?.observe;
-    if (!observe || nameplateLease || !personal || !liveVisible || document.hidden || mode !== 'player' ||
+    if (nameplateLease || !personal || !liveVisible || document.hidden || mode !== 'player' ||
       video.paused !== false || video.ended || video.seeking || video.readyState < 2 || !isOfficialNameplateVideo()) return;
+    if (!meeting.members?.length) {
+      showPlateState('위원 명단을 확인할 수 없어 영상 명패 대조를 보류합니다.');
+      return;
+    }
+    const unavailable = '영상 명패를 읽지 못해 발언 내용으로만 화자를 추정합니다.';
+    if (!observe) { showPlateState(unavailable); return; }
+    showPlateState('');
     const lease = {chosen:selection,session:generation,record:personalRecord,stop:null};
     nameplateLease = lease;
+    const fail = () => {
+      if (nameplateLease !== lease) return;
+      stopNameplates();
+      showPlateState(unavailable);
+    };
     const current = () => nameplateLease === lease && lease.chosen === selection && lease.session === generation &&
       mode === 'player' && personal && liveVisible && !document.hidden && !video.paused && !video.ended &&
       !video.seeking && video.readyState >= 2 && isOfficialNameplateVideo();
     const roleLabel = value => typeof value === 'string' && /^[가-힣 A-Za-z·]{1,32}$/.test(value);
     try {
-      lease.stop = observe({video,meeting,onError:()=>{
-        if (nameplateLease === lease) stopNameplates();
-      },onObservation:row=>{
+      lease.stop = observe({video,meeting,onError:fail,onObservation:row=>{
         if (!current()) return;
         const display = nameplateDisplay(row,meeting);
         if (!display || Math.abs(Date.now()-display.captured)>60000) return;
@@ -770,10 +798,7 @@
         recordNameplate(observations,observation);
       }});
       if (nameplateLease !== lease) lease.stop?.();
-    } catch (_) {
-      if (nameplateLease !== lease) return;
-      nameplateLease = null;
-    }
+    } catch (_) { fail(); }
   }
   function controls() {
     const connect = el('capture-start');
@@ -1220,6 +1245,10 @@
           openBroadcast();
         }
         if (rosterChanged) {
+          // The reader closes over the roster used to create it. Restart only OCR,
+          // keeping the personal audio session and any reviewed text intact.
+          stopNameplates();
+          startNameplates();
           updateLocalSpeakers();
           if (localCues !== personalRecord.cues) {
             personalRecord.cues=localCues;

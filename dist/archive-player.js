@@ -409,7 +409,7 @@
         const label=[...matchedMembers,...roles].join(', ');
         setNameplateStatus(label ? '영상 명패 · '+(usable ? '인식: ' : '후보: ')+label :
           '영상 명패 · 현재 화면에서 읽은 명패가 없습니다.');
-        if (!label && !(previous?.pass===visualPass && previous.usable)) return;
+        if (!label && !(previous?.pass===visualPass && (previous.usable || previous.hasMember || previous.roles?.length))) return;
         const observation={capturedAt,matchedMembers:usable ? matchedMembers : [],visibleMembers:matchedMembers,
           hasMember:matchedMembers.length>0,roles,split,usable,personalPlate:true,boundary:!usable,
           interrupted:false,pass:visualPass};
