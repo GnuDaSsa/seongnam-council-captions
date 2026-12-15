@@ -23,6 +23,36 @@
   // 2026-12-07 (2878 c0032): Whisper marks speaker changes inside one chunk with "-네, ... -그리고 ...".
   const DASH_TURN = /(?:^|\s)-[가-힣][\s\S]*\s-[가-힣]|[.!?。！？]\s+-[가-힣]/;
   const ROLE_SUFFIXES = ['과장','국장','팀장','부장','소장','센터장','담당관','주무관'];
+  const captionRanks=['정책지원관','재난안전관','전문위원','대표이사','본부장','센터장','소통관','공보관','감사관',
+    '담당관','주무관','부시장','시장','구청장','이사장','과장','국장','실장','팀장','소장','원장','부장','단장','처장','관장'];
+  const blockedStaffNames=Symbol('blocked staff names');
+  function officesOnly(meeting) {
+    const staff=[meeting.staffRoster,meeting.registeredVodStaffRoster].filter(Array.isArray).flat();
+    // Only veto collisions with council members. No staff identity, role or
+    // registered speech is available to any of the attribution paths below.
+    return {...meeting,staffRoster:[],registeredVodStaffRoster:[],
+      [blockedStaffNames]:new Set(staff.map(row=>clean(row?.name)).filter(Boolean))};
+  }
+  function staffConflict(meeting,name) {
+    return meeting[blockedStaffNames]?.has(name) || (meeting.staffRoster || []).some(row=>clean(row?.name)===name);
+  }
+  function captionRank(value) {
+    const title=officeSpeech(value).replace(/\s/g,'');
+    if (/(?:위원장|의장)$/u.test(title)) return '';
+    return captionRanks.find(rank=>title.endsWith(rank)) || '';
+  }
+  function captionSpeaker(candidate) {
+    if (!candidate || typeof candidate!=='object' || candidate.speakerConfirmed || candidate.confirmed ||
+        candidate.source==='minutes_aligned') return candidate;
+    const role=captionRank(candidate.role);
+    if (!role) {
+      if (candidate.name && ((!candidate.role && candidate.registeredVodReference) ||
+          candidate.basis==='oath-signature' || /위원회\s*담당$/u.test(candidate.role))) return undefined;
+      return candidate;
+    }
+    const confidence=['low','medium','high'].includes(candidate.confidence) ? candidate.confidence : 'low';
+    return {name:'',role,roleOnly:true,confidence,method:'발언 내용에 따른 직책 추정',evidence:[]};
+  }
   const INTRO_TITLES = /(?:센터장|담당관|주무관|과장|국장|팀장|부장|소장|위원장|의원|위원)(?:\s+[가-힣]{2,4})?\s*입니다/g;
   const QUOTED = /(?:라고|라며|다고)\s*(?:소개|말씀|하셨|했|전했|답했|말했)|[“「『][^”」』]*(?:입니다|의원|위원)[^”」』]*[”」』]/;
   const CONTINUATION = /^(?:그리고\s*(?:저는|제가)|또\s*(?:저는|제가)|추가로\s*(?:말씀드리면|제가)|이어서\s*(?:제가|말씀드리면))/;
@@ -112,7 +142,7 @@
     const session=new RegExp('^(?:성남시의회)?(?:제\\d+회(?:(?:제\\d+차)?(?:정례회|임시회))?)?(?:제\\d+차)?'+body+'$');
     if (!session.test(clean(meeting.title).replace(/\s/g,'')) ||
         (meeting.members?.length && meeting.members.filter(member=>clean(member)===name).length!==1) ||
-        (meeting.staffRoster || []).some(row=>clean(row?.name)===name) ||
+        staffConflict(meeting,name) ||
         ordered.some(({cue:other})=>other!==cue && number(other,'start')<end && number(other,'end')>start)) return null;
     return {name,role:'위원장',confidence:'low',method:'위원장 선출 자기소개와 앞서 등록된 당선 인사 방송 대조 (원음 확인 필요)',
       evidence:[idOf(cue)],registeredVodReference:{vodId:config.vodId,sourceUrl:config.sourceUrl,
@@ -440,7 +470,7 @@
   }
   function uniqueMember(meeting, name) {
     return (meeting.members || []).filter(member => clean(member) === name).length === 1 &&
-      !(meeting.staffRoster || []).some(row => clean(row?.name) === name);
+      !staffConflict(meeting,name);
   }
   function addressedMemberIntro(cue, meeting) {
     const text=textOf(cue);
@@ -448,7 +478,7 @@
     const match=text.match(/^(?:(?:네|예|안녕하세요|안녕하십니까)[,.!?\s]+){0,2}(?:과장|국장|소장|팀장|센터장|담당관)님[,.\s]+([가-힣]{2,4})입니다[.!?](?:\s|$)/);
     if (!match) return null;
     const name=match[1], members=Array.isArray(meeting.members) ? meeting.members.map(clean) : [];
-    if (members.filter(value=>value===name).length!==1 || (meeting.staffRoster || []).some(row=>clean(row?.name)===name)) return null;
+    if (members.filter(value=>value===name).length!==1 || staffConflict(meeting,name)) return null;
     const rest=text.slice(match[0].length);
     if (/(?:의원|위원|과장|국장|소장|팀장|센터장|담당관)\s*[가-힣]{2,4}입니다|[가-힣]{2,4}\s*(?:의원|위원|과장|국장|소장)입니다|라고\s*(?:말|소개|했)/.test(rest)) return null;
     return {name,role:'의원',confidence:'low',method:'직책 호칭 뒤 이름 자기소개와 회의 의원 명부 대조 (원음 확인 필요)',evidence:[idOf(cue)]};
@@ -460,7 +490,7 @@
     const intro=text.match(/^(?:(?:네|예|안녕하세요|안녕하십니까|저는)[,.!?\s]+){0,3}([가-힣]{2,4})입니다[.!?\s]*$/);
     if (!intro) return null;
     const name=intro[1], members=Array.isArray(meeting.members) ? meeting.members.map(clean) : [];
-    if (members.filter(value=>value===name).length!==1 || (meeting.staffRoster || []).some(row=>clean(row?.name)===name)) return null;
+    if (members.filter(value=>value===name).length!==1 || staffConflict(meeting,name)) return null;
     const callPattern=new RegExp('^(?:(?:네|예|다음은)[,.!?\\s]+){0,2}'+escapeRegExp(name)+'\\s*(?:의원|위원)님[,\\s]*(?:말씀|질의|질문|발언)\\s*(?:해\\s*(?:주십시오|주시기\\s*바랍니다|주세요)|하시기\\s*바랍니다)[.!?\\s]*$');
     if (!callPattern.test(call) || !adjacent(previous, cue, gaps, policy.calledIntroSeconds)) return null;
     return {name,role:'의원',confidence:'low',method:'명부 의원 호명 직후 같은 이름 자기소개 (원음 확인 필요)',evidence:[idOf(previous),idOf(cue)]};
@@ -1051,10 +1081,10 @@
     // The final ㅂ can belong to the preceding syllable, as in 이어집니까.
     return personalQuestionEnd.test(ending) || ending.normalize('NFD').endsWith('ᆸ니까'.normalize('NFD'));
   }
-  function addressForPersonalQuestion(cue) {
+  function addressForPersonalQuestion(cue,rankOnly=false) {
     const text = textOf(cue);
     if (uncertain(cue) || QUOTED.test(text) || personalQuoted.test(text) || TRANSFER.test(text)) return null;
-    const direct = officeSpeech(text).match(personalAddress), title = direct && personalTitle(direct[1]);
+    const direct = officeSpeech(text).match(personalAddress), title = direct && (rankOnly ? captionRank(direct[1]) : personalTitle(direct[1]));
     if (!title) return null;
     const words = direct[2];
     if (personalStaffAddress.test(words) || /(?:위원장|의원|위원)님|대신|아니\s*그게/u.test(words) ||
@@ -1070,6 +1100,51 @@
         text.split(/[.。!！]+/u).some(personalQuestionEnding)) return false;
     const substance = text.replace(/^(?:네|예|맞습니다|그렇습니다)[,，.\s]+/u,'');
     return (soloIntro || (substance.replace(/[^가-힣\p{N}]/gu,'').length >= 6 && personalReplyCue.test(text))) && personalAnswerEnd.test(text);
+  }
+  const captionIntro=new RegExp('^((?:AI)?[가-힣]{0,20}?(?:'+captionRanks.join('|')+'))(?:[가-힣]{2,4})?입니다(?:[.。!！]|$)','u');
+  function adjacentOfficeRank(meeting,previous,cue,gaps) {
+    const text=registeredStaffText(cue);
+    if (!previous || !/(?:위원회\s*담당|년\s*\d{1,2}월)/u.test(text)) return '';
+    const before=registeredStaffText(previous).replace(/\s/g,'');
+    const signature=/^(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일\s+성남시\s+([가-힣A-Za-z ]{2,25})\s+[가-힣]{2,4}[.]?$/u.exec(text);
+    if (signature && /선서합니다[.!。！]?$/u.test(before) && adjacent(previous,cue,gaps,policy.oath.maxPauseSeconds)) {
+      const stamp=captureTime(cue.observedAt);
+      const day=signature[1]+'-'+signature[2].padStart(2,'0')+'-'+signature[3].padStart(2,'0');
+      if (Number.isFinite(stamp) && new Date(stamp+9*3600000).toISOString().slice(0,10)===day) return captionRank(signature[4]);
+      return '';
+    }
+    const call=/^(?:다음은|그러면|이어서|먼저)?의회사무국[가-힣]{2,4}(주무관|전문위원)님?(?:나오셔서|나와서)(?:보고|설명)해주시기바랍니다[.!。！]?$/u.exec(before);
+    const contact=/^(?:안녕하십니까[,.!?。！？]?|안녕하세요[,.!?。！？]?)?([가-힣]{2,15}위원회)담당[가-힣]{2,4}입니다[.!。！]?$/u.exec(text.replace(/\s/g,''));
+    return call && contact && clean(meeting.title).replace(/\s/g,'').includes(contact[1]) &&
+      adjacent(previous,cue,gaps,8) ? call[1] : '';
+  }
+  function captionOfficeTurns(meeting,ordered,result,gaps,mayUseStaff) {
+    let previous=null;
+    for (const [index,{id,cue}] of ordered.entries()) {
+      const prior=previous;
+      previous=null;
+      const text=textOf(cue);
+      if (uncertain(cue) || QUOTED.test(text) || personalQuoted.test(text) ||
+          (cue.flags || []).some(flag=>acousticBadFlags.has(flag)) || gapTouches(cue,cue,gaps)) continue;
+      const ask=addressForPersonalQuestion(cue,true);
+      if (ask) {
+        if (!result[id]) result[id]={name:'',role:'질의자',confidence:'low',method:'직책을 직접 부른 질의',evidence:[id]};
+        previous={cue,role:ask.title};
+        continue;
+      }
+      if (!mayUseStaff(cue) || result[id]?.name || result[id]?.role==='의사진행자') continue;
+      const words=officeSpeech(text).replace(/^(?:(?:안녕하십니까|안녕하세요|네|예|저는)[,.!?。！？\s]+){0,3}/u,'').replace(/\s/g,'');
+      const intro=!/대신|소개|인용|그분|담당자는|우리|저희|님/u.test(words) && captionIntro.exec(words);
+      const rank=(intro && captionRank(intro[1])) || adjacentOfficeRank(meeting,ordered[index-1]?.cue,cue,gaps);
+      if (rank) {
+        result[id]={name:'',role:rank,confidence:'medium'};
+      } else if (prior && (!result[id] || result[id].role==='답변자' ||
+          (prior.role.endsWith(result[id].role) && /^직전 질의 또는 자기소개/u.test(result[id].method))) &&
+          adjacent(prior.cue,cue,gaps,policy.handoffSeconds) &&
+          (personalAnswer(text,cue,false) || /^(?:네|예)[,，.\s]+(?:맞습니다|그렇습니다|아닙니다)[.!。！]?$/u.test(text))) {
+        result[id]={name:'',role:prior.role,confidence:'low'};
+      }
+    }
   }
   function personalPlateIndex(observations) {
     const rows = (Array.isArray(observations) ? observations : []).filter(row=>row?.personalPlate===true);
@@ -1357,7 +1432,8 @@
   function matchRosterMember(heard, meeting, options = {}) {
     const members = Array.isArray(meeting?.members) ? meeting.members : [];
     if (!members.length) return null;
-    const excludeNames = (meeting?.staffRoster || []).map(row => row?.name).filter(Boolean);
+    const excludeNames = meeting[blockedStaffNames] ? [...meeting[blockedStaffNames]] :
+      (meeting?.staffRoster || []).map(row => row?.name).filter(Boolean);
     let matched = null;
     if (options.exactOnly) {
       // Informal address ("형님") never goes through fuzzy or surname-only matching.
@@ -1394,6 +1470,7 @@
 
   function matchExecutiveRole(roleText, meeting, heardName = '') {
     if (!roleText) return null;
+    if (meeting.staffLabelsOnly===true) return {name:'',role:captionRank(roleText) || roleText};
     if (nameCorrection?.matchStaff) {
       const matched = nameCorrection.matchStaff(roleText, meeting?.staffRoster, heardName);
       if (matched) return matched;
@@ -2243,6 +2320,7 @@
       }
       return {result,state};
     }
+    if (meeting.staffLabelsOnly===true) meeting=officesOnly(meeting);
     const safeGaps=Array.isArray(gaps)?gaps:[],raw=speakerReview.guesses(meeting,cues);
     // A personal playback interruption ends its visual evidence without undoing earlier observations.
     const boundaries=(Array.isArray(observations)?observations:[]).filter(row=>row?.boundary===true)
@@ -2325,7 +2403,7 @@
         const district=districtIntro(meeting,cue);
         if (district && !ocrConflicts.has(id) && (!visible.has(id) || visible.get(id)===district.name))
           result[id]=district;
-        if (!result[id] && mayUsePriorStaff(cue)) {
+        if (meeting.staffLabelsOnly!==true && !result[id] && mayUsePriorStaff(cue)) {
           const office=calledOfficeOnly(meeting,previous,cue,ordered,safeGaps);
           if (office) result[id]=office;
         }
@@ -2345,6 +2423,7 @@
       const dialogues=personalStaffTitles(ordered,result,personalIndex,safeGaps);
       personalMemberNames(meeting,ordered,result,personalIndex,safeGaps,dialogues);
     }
+    if (meeting.staffLabelsOnly===true) captionOfficeTurns(meeting,ordered,result,safeGaps,mayUsePriorStaff);
     const turnBoundaries=(Array.isArray(observations)?observations:[])
       .filter(row=>(row?.boundary===true && row?.personalPlate!==true) || row?.interrupted===true)
       .map(row=>captureTime(row.capturedAt)).filter(Number.isFinite);
@@ -2360,6 +2439,15 @@
           result[id]={...suggestion,role:policy.officeCorrections[suggestion.role]};
         }
       }
+    }
+    if (meeting.staffLabelsOnly===true) {
+      for (const [id,guess] of Object.entries(result)) {
+        const label=captionSpeaker(guess);
+        if (label) result[id]=label;
+        else delete result[id];
+      }
+      state.officialName='';
+      state.officialRole=captionRank(state.officialRole) || state.officialRole;
     }
     return {result,state};
   }
@@ -2381,5 +2469,5 @@
           Number(sourcePosition.slice('position='.length))>maxSeconds))) return '';
     return page+'?pk_vod_no='+vodId+'&position='+Math.floor(position);
   }
-  return Object.freeze({attribute,summarizeTurnState,displayCandidate,acousticProof,podiumProof,registeredVodHref,policyVersion:policy.version});
+  return Object.freeze({attribute,summarizeTurnState,captionSpeaker,displayCandidate,acousticProof,podiumProof,registeredVodHref,policyVersion:policy.version});
 });

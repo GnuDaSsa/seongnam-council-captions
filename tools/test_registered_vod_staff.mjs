@@ -93,7 +93,7 @@ test('exact current intro is needed, role needs the matching current call, and o
   assert.equal(candidate(prepared,[call,irrelevant,intro])?.role,'');
 });
 
-test('personal archive name survives the canonical resolver even without ordinary roster data',async()=>{
+test('personal archive reports the requested office independently of a historical staff roster',async()=>{
   const script=await readFile(new URL('../dist/archive-player.js',import.meta.url),'utf8');
   const section=(first,next)=>{
     const start=script.indexOf('function '+first+'('), end=script.indexOf('function '+next+'(',start);
@@ -105,9 +105,13 @@ test('personal archive name survives the canonical resolver even without ordinar
   const attributeWith=meeting=>runInNewContext(helpers+infer+'\ninferFromContext(cue,context,decision)',
     {window:{CouncilLiveSpeaker:speaker},meeting,attributionMeeting:null,cue:intro,context:[call,intro],decision:null,
       VOD_EPOCH:scheduleMs,cuePasses:new WeakMap(),vodObservations:[],vodGaps:[]});
-  assert.equal(attributeWith(prepared)?.name,'김숙경');
-  assert.deepEqual(attributeWith(prepared)?.registeredVodReference,reference);
-  assert.equal(attributeWith(unprepared)?.name||'','');
+  for (const identity of [prepared,unprepared]) {
+    const label=attributeWith(identity);
+    assert.equal(label?.name,'');
+    assert.equal(label?.role,'주무관');
+    assert.equal(label?.roleOnly,true);
+    assert.equal(label?.registeredVodReference,undefined);
+  }
 });
 
 test('a forewarned list of officials blocks a third-person statement in both prior source paths',()=>{
@@ -135,7 +139,7 @@ test('a forewarned list of officials blocks a third-person statement in both pri
   }
 });
 
-test('a signed live batch retains the same guarded result and provenance in captions and minutes',async()=>{
+test('a signed live batch keeps raw speech and only the office in captions and minutes',async()=>{
   const meeting={...prepared,scheduledAt:at(0),endsAt:at(7200000)}, {privateKey,publicKey}=generateKeyPairSync('ed25519');
   const objects=new Map(), revision={value:0}, clock=Date.parse(at(35000));
   const worker=createSite({assets:{},meetings:[meeting],publicKey:publicKey.export({format:'jwk'}).x,
@@ -158,8 +162,10 @@ test('a signed live batch retains the same guarded result and provenance in capt
     assert.equal(response.status,200);
     const {cues}=await response.json(), attributed=cues.find(cue=>cue.id===intro.id);
     assert.equal(attributed.rawText,intro.rawText);
-    assert.equal(attributed.speaker.name,'김숙경');
-    assert.deepEqual(attributed.speaker.registeredVodReference,reference);
+    assert.equal(attributed.speaker.name,'');
+    assert.equal(attributed.speaker.role,'주무관');
+    assert.equal(attributed.speaker.registeredVodReference,undefined);
+    assert.doesNotMatch(JSON.stringify(attributed.speaker),/김숙경/);
     assert.equal(cues.find(cue=>cue.id===call.id).speaker?.name||'','');
   }
 });

@@ -440,7 +440,7 @@
     // This flag is set by the same-origin minutes endpoint after applying the live meeting's roster and camera evidence.
     // When an authoritative row has no label, a second pass with the VOD roster must respect that decision.
     const canonical=archive.speakerAttributionApplied===true;
-    const labels=canonical ? null : matcher.attribute({...meeting,id:meetingId},cues,[],archive.gaps || []);
+    const labels=canonical ? null : matcher.attribute({...meeting,id:meetingId,staffLabelsOnly:true},cues,[],archive.gaps || []);
     const cueIds=new Set(cues.map(row=>row?.id));
     const entries=new Map(), postings=new Map();
     for (const cue of cues) {

@@ -196,3 +196,37 @@ test('do not discard a short committee name or a complete introduction',async()=
   assert.equal(h.decodes.length,2);
   assert.equal(h.messages.at(-1).text,'예산결산특별위원회 위원장입니다.');
 });
+
+test('live speech uses a compact committee hint and forgets names at a camera cut',async()=>{
+  const h=harness({outputs:['이군수 의원입니다.','과장님, 세부 내용을 설명해 주시겠습니까?']});
+  const samples=new Float32Array(16000*5).fill(.08);
+  await h.send({type:'init',quality:'shared-grade',hints:'예산결산특별위원회. 회의 안건: 2027년 예산. 위원 명단(출석 여부 미확인): 이군수, 김건우'});
+  await h.send({type:'audio',samples,start:0,end:5});
+  await h.send({type:'audio',samples,start:5,end:10,resetContext:true});
+  for (const {options} of h.decodes) {
+    assert.match(options.decoder_input_ids.join(' '),/예산결산특별위원회/);
+    assert.doesNotMatch(options.decoder_input_ids.join(' '),/이군수|김건우|2027|위원 명단/);
+  }
+});
+test('brief noise cannot seed a generated signature, but short spoken answers survive',async()=>{
+  const h=harness({outputs:['MBC 뉴스 김상민입니다.','네.','수정된 예산을 제출하겠습니다.']});
+  const samples=new Float32Array(16000*5);samples.fill(.05,0,1280);
+  await h.send({type:'init',quality:'shared-grade',hints:'행정교육위원회'});
+  await h.send({type:'audio',samples,start:0,end:5});
+  assert.equal(h.messages.at(-1).text,'');
+  assert.equal(h.messages.at(-1).rejected,true);
+  await h.send({type:'audio',samples,start:5,end:10});
+  assert.equal(h.messages.at(-1).text,'네.');
+  await h.send({type:'audio',samples:samples.fill(.1),start:10,end:15});
+  assert.doesNotMatch(h.decodes[1].options.decoder_input_ids.join(' '),/뉴스|김상민/);
+  assert.equal(h.messages.at(-1).rejected,false);
+});
+test('malformed output and a long same-number loop are not spoken evidence',async()=>{
+  const h=harness({outputs:['동으로 전달\uFFFD해서 동에서','1'+',000'.repeat(48)+'원을 말씀드렸습니다.', '1,000,000,000원을 편성했습니다.']});
+  const samples=new Float32Array(16000*6).fill(.08);
+  await h.send({type:'init',quality:'shared-grade',hints:'경제환경위원회'});
+  for (const i of [0,1,2]){
+    await h.send({type:'audio',samples,start:i*6,end:(i+1)*6});
+    assert.equal(h.messages.at(-1).rejected,i!==2);
+  }
+});

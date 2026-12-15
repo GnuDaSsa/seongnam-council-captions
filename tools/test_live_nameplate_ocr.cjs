@@ -203,3 +203,53 @@ test('a camera cut interrupts slow OCR immediately and drops the in-flight old n
   assert.equal(stopped,1);
   assert.equal(timers.size,0);
 });
+
+test('imperfect lettering on a located sign uses the current committee DB, not the last speaker',async()=>{
+  const {readPlates}=require('../dist/live-nameplate-ocr.js');
+  const members=require('../worker/council-members.json').bodies.예산결산특별위원회;
+  const boxes=[[.2,.76,.14,.1,2,150]];
+  for (const [heard,name] of [['김 건 욱','김건우'],['안광황','안광환'],['장정혁','장정현'],['이규수','이군수']]) {
+    let calls=0;
+    const result=await readPlates({members},boxes,false,capturedAt,async()=>{calls++;return reading(heard,78);});
+    assert.deepEqual(result.matchedMembers,[name],heard);
+    assert.equal(result.usable,true);
+    assert.equal(calls,1,'a unique strong reader result needs no more passes');
+  }
+  const dual=await readPlates({members},[[.2,.8,.14,.1,0,150],[.7,.8,.14,.1,0,150]],true,
+    capturedAt,async([x])=>reading(x>.5?'부위원장 김건욱':'과장',80));
+  assert.deepEqual(dual.matchedMembers,['김건우']);
+  assert.deepEqual(dual.roles.sort(),['과장','부위원장']);
+  assert.equal(dual.usable,false);
+  const block=await readPlates({members,staffRoster:[{role:'과장',name:'김건욱'}]},boxes,false,capturedAt,
+    async()=>reading('김건욱',93));
+  assert.deepEqual(block.matchedMembers,[]);
+});
+test('partial names need two readings from detected signage and never choose between tied surnames',async()=>{
+  const {readPlates}=require('../dist/live-nameplate-ocr.js');
+  const members=require('../worker/council-members.json').bodies.예산결산특별위원회;
+  const boxes=[[.2,.76,.14,.1,0,150]];
+  const read=async(words,roster=members)=>readPlates({members:roster},boxes,false,capturedAt,
+    async()=>reading(words.shift() ?? '',83));
+  assert.deepEqual((await read(['건우'])).matchedMembers,[]);
+  assert.deepEqual((await read(['건우','건우'])).matchedMembers,['김건우']);
+  assert.deepEqual((await read(['건우','건우'],[...members,'박건우'])).matchedMembers,[]);
+  assert.deepEqual((await read(['군수','군수'])).matchedMembers,[],'ambiguous office word');
+  assert.deepEqual((await read(['김건욱','이군수'])).matchedMembers,['김건우'],'a direct strong match ends the search');
+  assert.deepEqual((await read(['김건','장일'])).matchedMembers,[]);
+  assert.deepEqual((await readPlates({members},[],false,capturedAt,async()=>reading('건우',90))).matchedMembers,[]);
+});
+
+test('a wide shot cannot turn two different signs into the same speaker',async()=>{
+  const {readPlates}=require('../dist/live-nameplate-ocr.js');
+  const members=['김건우','이군수'];
+  const boxes=[[.2,.76,.14,.1,2,150],[.7,.76,.14,.1,2,150]];
+  for (const [first,other] of [['김건','건우'],['이글수','']]) {
+    const items=[first,other];
+    const result=await readPlates({members},boxes,false,capturedAt,async()=>reading(items.shift() || '',86));
+    assert.equal(result.usable,false);
+    if (first==='김건') assert.deepEqual(result.matchedMembers,[]);
+  }
+  for (const roster of [{members,staffRoster:[{name:'김건우',role:'국장'}]},{members:[...members,'김건우']}]) {
+    assert.deepEqual(observation(roster,[reading('김건우')],false,capturedAt).matchedMembers,[]);
+  }
+});

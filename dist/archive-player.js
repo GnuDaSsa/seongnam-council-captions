@@ -191,7 +191,7 @@
   }
   function attributeArchive(identity,cues,observations,gaps) {
     let labels;
-    try { labels=window.CouncilLiveSpeaker?.attribute(identity,cues,observations,gaps); }
+    try { labels=window.CouncilLiveSpeaker?.attribute({...identity,staffLabelsOnly:true},cues,observations,gaps); }
     catch (_) { return cues; }
     return labels ? cues.map(cue=>hasSpeaker(cue) || !Object.hasOwn(labels,cue.id) ? cue : {...cue,speaker:labels[cue.id]}) : cues;
   }
@@ -280,14 +280,14 @@
   }
   function inferFromContext(cue,context,decision=referenceDecision(cue,context)) {
     if (!meeting || cue.rejected || blocksAttribution(decision)) return;
-    if (decision?.speaker) return decision.speaker;
+    if (decision?.speaker) return automaticLabel(cue,decision.speaker);
     if (!window.CouncilLiveSpeaker?.attribute) return;
     try {
       const identity = identityFor(attributionMeeting || meeting);
-      const candidate = window.CouncilLiveSpeaker.attribute(identity,context,observationsFor(cue),
+      const candidate = window.CouncilLiveSpeaker.attribute({...identity,staffLabelsOnly:true},context,observationsFor(cue),
         vodGaps.filter(gap=>gap.pass===cuePasses.get(cue)))[cue.id];
       if (!candidate) return;
-      if (identity.members?.length || identity.staffRoster?.length || candidate.registeredVodReference) return candidate;
+      if (candidate.roleOnly || identity.members?.length || identity.staffRoster?.length || candidate.registeredVodReference) return candidate;
       // Unknown archives can still show a role without implying a roster match.
       const role = String(candidate.role || '').trim().match(/(센터장|위원장|의사진행자|질의자|답변자|담당관|주무관|과장|국장|팀장|부장|소장|의원|위원)$/)?.[1] || '';
       if (role) return {...candidate,name:'',role};
@@ -435,10 +435,10 @@
     const agenda=(identity.agenda || []).filter(item=>typeof item==='string').join(', ');
     const members=identity.memberRoster?.candidateOnly && !attributionMeeting ? '' :
       (identity.members || []).filter(item=>typeof item==='string').join(', ');
-    const staff=(identity.staffRoster || []).filter(row=>row && !row.candidateOnly && row.name && row.role)
-      .map(row=>row.role+' '+row.name).join(', ');
+    const staff=[...new Set((identity.staffRoster || []).filter(row=>row && !row.candidateOnly && row.role)
+      .map(row=>row.role))].join(', ');
     return [identity.title,agenda && '회의 안건: '+agenda,members && '위원 명단(출석 여부 미확인): '+members,
-      staff && '직책·이름 표기 참고: '+staff].filter(Boolean).join('. ').slice(0,500);
+      staff && '직책: '+staff].filter(Boolean).join('. ').slice(0,500);
   }
   // The intervals cover each reported cue and its verified wording in the official VOD.
   const vodQuotedText = /"[^"\r\n]*"?|'[^'\r\n]*'?|“[^”\r\n]*”?|‘[^’\r\n]*’?|「[^」\r\n]*」?|『[^』\r\n]*』?/u;
@@ -505,11 +505,16 @@
   function malformedCueText(cue) {
     return [cue.text,cue.rawText,cue.displayText].some(text=>typeof text==='string' && text.includes('\uFFFD'));
   }
+  function automaticLabel(cue,value) {
+    const normalize=window.CouncilLiveSpeaker?.captionSpeaker;
+    return cue.speakerConfirmed || cue.source==='minutes_aligned' || !normalize ? value : normalize(value);
+  }
   function speaker(cue) {
     if (typeof cue.speaker === 'string' && cue.speaker.trim()) {
       return cue.speaker.trim() + (cue.source === 'minutes_aligned' ? ' · 기록 확인' : ' · 추정');
     }
-    const label=cue.speaker || cue.laterSpeaker;
+    const label=automaticLabel(cue,cue.speaker || cue.laterSpeaker);
+    if (label?.roleOnly) return label.role;
     if (label && (label.name || label.role)) {
       const who = [label.name,label.role].filter(Boolean).join(' ');
       return who + (cue.source === 'minutes_aligned' && !label.confidence ? ' · 기록 확인' : ' · 추정');
@@ -593,7 +598,7 @@
           updateAsrOptions();
           if (reportMode && track==='personal') render();
         };
-        const href=window.CouncilLiveSpeaker?.registeredVodHref?.(cue.speaker?.registeredVodReference);
+        const href=window.CouncilLiveSpeaker?.registeredVodHref?.(automaticLabel(cue,cue.speaker)?.registeredVodReference);
         const canReport=!archived && !!showReportForm && track==='existing' && parseVodId(meeting?.officialPage||'')===String(meeting?.id);
         if (href || canReport) {
           const row=part('div','vod-cue-row',''); row.append(button);

@@ -84,15 +84,16 @@
     return changes===1;
   }
   function observation(meeting, readings, divided, capturedAt) {
-    const members=new Set((meeting.members || []).filter(name=>/^[가-힣]{2,4}$/u.test(name)));
-    const roster=[...members];
+    const roster=(meeting.members || []).filter(name=>/^[가-힣]{2,4}$/u.test(name));
+    const members=new Set(roster.filter((name,index)=>roster.indexOf(name)===index && roster.lastIndexOf(name)===index));
     const staffNames=new Set((meeting.staffRoster || []).map(row=>hangul(row?.name)));
     const permittedRoles=new Set([...officeRoles,...(meeting.staffRoster || [])
       .map(row=>officeLabel(row?.role)).filter(role=>role.length>=2 && role.length<=18)]);
-    const matchMember=root.CouncilNameCorrection?.matchMember || nodeNameCorrection?.matchMember;
-    const names=new Map(), roles=new Set();
+    const names=new Map(), roles=new Set(), fragments=new Map();
+    const matchPlate=root.CouncilNameCorrection?.matchPlate || nodeNameCorrection?.matchPlate;
+    const excludeNames=[...staffNames];
     let ambiguousLine=false;
-    for (const {text,confidence} of readings) {
+    for (const {text,confidence,regionKey,sign} of readings) {
       if (!Number.isFinite(confidence) || confidence<35) continue;
       for (const line of String(text || '').split(/\n/u)) {
         const plate=hangul(line);
@@ -102,7 +103,7 @@
         if (presiding && (!presiding[2] || members.has(presiding[2]))) roles.add(presiding[1]);
         // Strip only known council labels, so a name inside a sentence cannot become a match.
         const name=members.has(plate) ? plate : plate.replace(memberPrefix,'').replace(memberSuffix,'');
-        if (members.has(name)) {
+        if (members.has(name) && !staffNames.has(name)) {
           names.set(name,Math.max(confidence,names.get(name) || 0));
           continue;
         }
@@ -115,11 +116,21 @@
           ambiguousLine=true;
           continue;
         }
-        if (confidence<50 || name.length<2 || name.length>4 || staffNames.has(name) || typeof matchMember!=='function') continue;
-        const match=matchMember(name,roster,{allowSurname:false,strictOnly:true});
-        if (members.has(match) && hasOneVowelChange(name,match)) {
-          names.set(match,Math.max(confidence,names.get(match) || 0));
-        }
+        if (confidence<50 || name.length<2 || name.length>4 || staffNames.has(name) || typeof matchPlate!=='function') continue;
+        // A detected desk sign can lose a final consonant or even a character.
+        // Static fallback rectangles also cover papers and the audience, so
+        // keep those matches to the existing single-vowel rule.
+        const partial=!!regionKey && name.length===2 && confidence>=68;
+        const match=matchPlate(name,roster,{excludeNames,allowPartial:partial});
+        if (!members.has(match) || staffNames.has(match)) continue;
+        if (partial && match.length===3) {
+          const key=String(sign)+'/'+match;
+          if (!fragments.has(key)) fragments.set(key,new Set());
+          fragments.get(key).add(regionKey);
+          if (fragments.get(key).size<2) continue;
+        } else if (!regionKey && !hasOneVowelChange(name,match)) continue;
+        names.set(match,Math.max(confidence,names.get(match) || 0));
+        if (presiding?.[2]===name) roles.add(presiding[1]);
       }
     }
     const matchedMembers=ambiguousLine ? [] : [...names.keys()];
@@ -258,14 +269,19 @@
   async function readPlates(meeting,boxes,divided,capturedAt,recognize) {
     const fallback=divided ? splitRegions : [...singleRegions,...splitRegions.slice(0,4)];
     const readings=[], pending=[];
-    const read=async region=>{
+    let sign;
+    const read=async (region,detected=true)=>{
       if (readings.length>=fallback.length) return false;
       const result=await recognize(region);
       if (!result) return false;
-      readings.push(result);
+      readings.push(detected ? {...result,regionKey:region.join(','),sign} : result);
       return true;
     };
-    const current=()=>observation(meeting,readings,divided,capturedAt);
+    const current=()=>{
+      const row=observation(meeting,readings,divided,capturedAt);
+      if (!divided && boxes.length>1) row.usable=false;
+      return row;
+    };
     const complete=()=>{
       const all=current();
       if (!divided) return boxes.length===1 && all.usable;
@@ -274,6 +290,7 @@
       return strong.matchedMembers[0]===all.matchedMembers[0];
     };
     for(const box of boxes) {
+      sign=boxes.indexOf(box);
       const offset=readings.length;
       for (const region of plateRegions([box],divided)) {
         if (!await read(region)) return current();
@@ -283,8 +300,13 @@
         // On the reverse shot, the curved plaque runs away from the lens.
         const seen=observation(meeting,readings.slice(offset),true,capturedAt);
         if ((!seen.roles.length || !seen.matchedMembers.length) && y+h>w*.403) {
-          if (!await read([x+w*.005,y+h-w*.332,w*.356,w*.324,a-1,85,.85])) return current();
-          if (!await read([x+w*.382,y+h-w*.403,Math.min(1-x-w*.382,w*.64),w*.403,a+1,125,.74])) return current();
+          if (!seen.roles.length && !await read([x+w*.005,y+h-w*.332,w*.356,w*.324,a,90,.85])) return current();
+          if (!seen.matchedMembers.length) {
+            const nameArea=[x+w*.382,y+h-w*.403,Math.min(1-x-w*.382,w*.64),w*.403,a+1];
+            if (!await read([...nameArea,120,.82])) return current();
+            if (!observation(meeting,readings.slice(offset).filter(r=>r.confidence>=68),true,capturedAt).matchedMembers.length &&
+                !await read([...nameArea,110,.81])) return current();
+          }
         }
       }
       const seen=observation(meeting,readings.slice(offset).filter(r=>r.confidence>=68),divided,capturedAt);
@@ -292,13 +314,15 @@
     }
     if (divided && boxes.some(([x])=>x>.5) && !boxes.some(([x])=>x<.5)) {
       // Two widely spaced office characters need not form one connected region.
-      if (!await read([307/1080,543/608,145/1080,45/608,0,145])) return current();
+      if (!await read([307/1080,543/608,145/1080,45/608,0,145],false)) return current();
     }
     if (boxes.length && complete()) return current();
     // Near the lower frame edge try a wider stroke mask. At ordinary desks,
     // isolate glare first, then allow for faint strokes and perspective.
     for (const round of [0,1,2]) {
-      for (const [x,y,w,h,angle] of pending) {
+      for (const box of pending) {
+        sign=boxes.indexOf(box);
+        const [x,y,w,h,angle]=box;
         const low=y+h>=.95;
         if (round===2 && !low) continue;
         const large=low && round===0;
@@ -310,7 +334,7 @@
       }
       if (pending.length && complete()) return current();
     }
-    for (const region of fallback) if (!await read(region)) break;
+    for (const region of fallback) if (!await read(region,false)) break;
     return current();
   }
 

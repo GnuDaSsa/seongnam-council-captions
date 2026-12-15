@@ -428,7 +428,7 @@ export function createSite({assets, meetings, archiveMeetings = [], publicKey, a
       const raw = cues.map(({speaker, ...cue}) => cue);
       if (!attributeSpeakers || !raw.length) return raw;
       try {
-        const speakers = attributeSpeakers(meeting, [...context, ...raw], visual ?? await visualEvidence(bucket, meeting), gaps);
+        const speakers = attributeSpeakers({...meeting,staffLabelsOnly:true}, [...context, ...raw], visual ?? await visualEvidence(bucket, meeting), gaps);
         return raw.map(cue => Object.hasOwn(speakers, cue.id) && speakers[cue.id] ? {...cue, speaker:speakers[cue.id]} : cue);
       } catch { return raw; }
     };

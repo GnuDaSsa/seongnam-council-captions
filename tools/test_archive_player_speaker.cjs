@@ -98,7 +98,9 @@ test('merges catalog and index metadata and applies scoped DB rosters to index a
   assert.equal(catalog.row('record').children[1].textContent,'확정 발언자 · 기록 확인');
   catalog.el('vod-mode-personal').checked=true;
   catalog.el('vod-mode-personal').dispatchEvent(new Event('change'));
-  assert.match(catalog.start().hints,/환경정책과장 유성희/);
+  const hints=catalog.start().hints;
+  assert.match(hints,/환경정책과장/);
+  assert.doesNotMatch(hints,/유성희/);
   const indexed=await open(ids[1],responses);
   assert.equal(indexed.el('vod-mode-personal').checked,true);
   assert.match(indexed.start().hints,/서은경/);
@@ -226,7 +228,8 @@ test('prefetches a verified official roster from the existing track before Play'
   personal.dispatchEvent(new Event('change'));
   const capture=page.start();
   assert.match(capture.hints,/서은경/);
-  assert.match(capture.hints,/환경정책과장 유성희/);
+  assert.match(capture.hints,/환경정책과장/);
+  assert.doesNotMatch(capture.hints,/유성희/);
   assert.deepEqual([...page.observes[0].meeting.members],['김옥수','서은경']);
   assert.equal(page.requests.filter(request=>request===path).length,1);
 });

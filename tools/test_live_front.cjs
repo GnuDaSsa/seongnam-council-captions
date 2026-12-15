@@ -207,14 +207,18 @@ async function run() {
   changedSpeaker.cues[0].speaker={name:'김정아',role:'과장',confidence:'medium',method:'self_intro',evidence:['x'],
     registeredVodReference:{...priorSpeech,sourceUrl:officialVod+'&redirect=https://evil.example'}};
   pending.shift().resolve(response(changedSpeaker)); await settle();
-  assert.match(el('live-captions').allText,/김정아 과장 · 자기소개 단서 · 추정/);
+  assert.equal(latestCaptionSpeaker(),'과장');
+  assert.doesNotMatch(el('live-captions').allText,/김정아|실명 미확인/);
+  el('live-save').onclick();
+  assert.equal(context.exported.segments[0].speaker,'과장');
   assert.doesNotMatch(el('live-captions').allText,/정연화/);
   assert.doesNotMatch(el('live-captions').allText,/발언자 근거 영상/);
   for (const [id,timer] of [...timers.entries()].filter(([,t])=>t.delay===3000)) { timers.delete(id); timer.fn(); }
   const roleOnly=feed('2852','환경정책 과장입니다.');
   roleOnly.cues[0].speaker={name:'',role:'환경정책 과장',method:'직책 자기소개',evidence:['x']};
   pending.shift().resolve(response(roleOnly)); await settle();
-  assert.match(el('live-captions').allText,/환경정책 과장 \(실명 미확인\)/);
+  assert.equal(latestCaptionSpeaker(),'과장');
+  assert.match(el('live-captions').allText,/환경정책 과장입니다/,'keep department wording in the speech itself');
   for (const [id,timer] of [...timers.entries()].filter(([,t])=>t.delay===3000)) { timers.delete(id); timer.fn(); }
   const cleared=feed('2852','발언 내용','interrupted'); cleared.updatedAt='2000-01-01T00:00:00Z';
   pending.shift().resolve(response(cleared)); await settle();
@@ -478,6 +482,7 @@ async function run() {
   assert.equal(sessions[0].kind,'player');
   assert.equal(active.quality,'shared-grade');
   assert.match(active.hints,/경제환경 예산안/);
+  assert.doesNotMatch(active.hints,/장미라/,'staff names must not prime automatic speech');
   const direct = active;
   const cue = {id:'1',start:0,end:5,observedAt:wall,text:'임시 재확인 표시',rawText:rawName,flags:['segment_review']};
   direct.onCue(cue);
@@ -658,6 +663,10 @@ async function run() {
   assert.equal(latestCaptionSpeaker(),'발언자 미확인');
 
   firstOcr.options.onObservation(observation(30,['정연화']));
+  assert.equal(el('live-captions').dataset.cameraPending,'true','OCR alone does not make the old caption current');
+  assert.equal(latestCaptionSpeaker(),'발언자 미확인','a new plate cannot rewrite a mixed sentence');
+  active.onCue({id:'new-desk',start:5,end:10,text:'이어서 질문하겠습니다.',observedAt:when+29});
+  assert.equal(el('live-captions').dataset.cameraPending,undefined,'a fresh line ends the transition message');
   player.handlers.pause();
   assert.equal(firstOcr.stops,1);
   assert.equal(speakerInputs.at(-1).at(-1).matchedMembers.length,0,'pausing after a name cuts off carry-over');

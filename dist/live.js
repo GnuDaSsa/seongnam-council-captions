@@ -195,13 +195,18 @@
   function hasSpeaker(cue) {
     return !!(String(cue.speaker?.name || '').trim() || String(cue.speaker?.role || '').trim());
   }
+  function automaticSpeaker(cue) {
+    const normalize=window.CouncilLiveSpeaker?.captionSpeaker;
+    return cue.speakerConfirmed || cue.source==='minutes_aligned' || !normalize ? cue.speaker : normalize(cue.speaker);
+  }
   function speakerLabel(cue) {
-    const speaker = cue.speaker;
+    const speaker = automaticSpeaker(cue);
     if (!speaker) return '발언자 미확인';
     const name = typeof speaker.name === 'string' ? speaker.name.trim() : '';
     const role = typeof speaker.role === 'string' ? speaker.role.trim() : '';
     if (!name && !role) return '발언자 미확인';
     if (cue.speakerConfirmed) return [name,role].filter(Boolean).join(' ') + ' · 확인';
+    if (speaker.roleOnly) return role;
     const identity = [name,role].filter(Boolean).join(' ') + (!name ? ' (실명 미확인)' : '');
     const selfIntro = /자기소개|self[_ -]?intro/i.test(String(speaker.method || ''));
     return `${identity} · ${selfIntro ? '자기소개 단서 · ' : ''}추정`;
@@ -247,7 +252,7 @@
   function attributeArchive(archive, cues, observations) {
     if (archive.speakerAttributionApplied===true) return cues;
     let candidates={};
-    try { candidates=window.CouncilLiveSpeaker?.attribute(meeting,cues,observations,archive.gaps || []) || {}; } catch (_) {}
+    try { candidates=window.CouncilLiveSpeaker?.attribute({...meeting,staffLabelsOnly:true},cues,observations,archive.gaps || []) || {}; } catch (_) {}
     return cues.map(cue=>({...cue,speaker:Object.hasOwn(candidates,cue.id) ? candidates[cue.id] : undefined}));
   }
   async function loadSharedArchive() {
@@ -470,7 +475,7 @@
       time.textContent = cue.observedAt ? new Date(cue.observedAt).toLocaleTimeString('ko-KR', {timeZone:'Asia/Seoul',hour12:false}) : stamp(cue.start);
       time.title = interval;
       const person = document.createElement('strong'); person.className = 'cue-speaker'; person.textContent = speakerLabel(cue); content.append(person);
-      if (cue.speaker && !cue.speakerConfirmed && speakerLabel(cue) !== '발언자 미확인') {
+      if (cue.speaker && !cue.speakerConfirmed && !automaticSpeaker(cue)?.roleOnly && speakerLabel(cue) !== '발언자 미확인') {
         const details = document.createElement('details'), summary = document.createElement('summary'), reason = document.createElement('small');
         details.className = 'cue-speaker-evidence'; details.dataset.cue = String(cue.id) + ':speaker'; details.open = expanded.has(details.dataset.cue);
         summary.textContent = '발언자 추정 근거';
@@ -647,7 +652,7 @@
     } catch (_) { if (currentSelection === selection && !personal) report('공유 자막 서버에 연결할 수 없습니다. 마지막으로 받은 자막을 표시합니다.'); }
     if (currentSelection === selection) pollTimer = setTimeout(() => poll(currentSelection), 3000);
   }
-  function updateLocalSpeakers(purpose = 'live') {
+  function updateLocalSpeakers(purpose = 'live', changedAt) {
     if (!personalRecord || !localCues.length || !window.CouncilLiveSpeaker?.attribute) return;
     const fillMissing = purpose === 'fill-missing';
     const restoreNameplates = purpose === 'restore-nameplates';
@@ -658,15 +663,23 @@
     const capture=mode || localCues.at(-1)?.capture;
     try {
       // A split, conflicting or unreadable frame blocks carry-over from a previously visible name.
-      const observations = fillMissing || (!restoreNameplates && capture === 'tab') ? [] : personalRecord.nameplates.map(row=>{
+      const latestChange=purpose==='live' && capture==='player' && Number.isFinite(changedAt);
+      // Every rule stops at a cut. Closed shots need neither rescoring nor
+      // erasing when their old visual evidence ages out of the rolling buffer.
+      const previousCut=latestChange && personalRecord.nameplates.findLast(row=>
+        row?.sceneCut && Date.parse(row.capturedAt)<changedAt);
+      const since=previousCut ? Date.parse(previousCut.capturedAt) : -Infinity;
+      const editable=cue=>!previousCut || Date.parse(cue.observedAt)>=since;
+      const relevant=previousCut ? personalRecord.nameplates.filter(row=>Date.parse(row.capturedAt)>=since) : personalRecord.nameplates;
+      const observations = fillMissing || (!restoreNameplates && capture === 'tab') ? [] : relevant.map(row=>{
         const usable = usableNameplate(row);
         return {capturedAt:row.capturedAt,matchedMembers:usable ? row.matchedMembers : [],boundary:!usable,
           personalPlate:true,roles:row.roles,split:row.split,hasMember:!!row.matchedMembers?.length,
           visibleMembers:row.matchedMembers,interrupted:row.interrupted===true,sceneCut:row.sceneCut===true};
       });
-      const sourceCues = localCues.filter(cue=>!provisional(cue) && (!fillMissing || recorded(cue)) &&
+      const sourceCues = localCues.filter(cue=>editable(cue) && !provisional(cue) && (!fillMissing || recorded(cue)) &&
         (!restoreNameplates || cue.capture === 'player'));
-      const candidates = window.CouncilLiveSpeaker.attribute(meeting, sourceCues, observations, personalRecord.gaps);
+      const candidates = window.CouncilLiveSpeaker.attribute({...meeting,staffLabelsOnly:true}, sourceCues, observations, personalRecord.gaps);
       if (!candidates || typeof candidates !== 'object' || Array.isArray(candidates)) return;
       if (restoreNameplates) {
         const fromSplitNameplate = speaker => typeof speaker?.method === 'string' &&
@@ -691,7 +704,7 @@
         if (filled.some((cue,index)=>cue!==localCues[index])) localCues = filled;
       } else {
         localCues = localCues.map(cue=>{
-          if (cue.speakerConfirmed) return cue;
+          if (cue.speakerConfirmed || !editable(cue)) return cue;
           const speaker=!provisional(cue) && Object.hasOwn(candidates,cue.id) ? candidates[cue.id] : undefined;
           return JSON.stringify(speaker)===JSON.stringify(cue.speaker) ? cue : {...cue,speaker};
         });
@@ -769,7 +782,7 @@
           if (at>=start && at<start+(cue.end-cue.start)*1000) shownPersonal.delete(String(cue.id));
         }
       }
-      updateLocalSpeakers();
+      updateLocalSpeakers('live',Date.parse(observation.capturedAt));
       personalRecord.cues = localCues;
     }
     syncPersonal(null,true);
@@ -795,6 +808,7 @@
   function stopNameplates() {
     const lease = nameplateLease;
     nameplateLease = null;
+    delete captions.dataset.cameraPending;
     showPlateState('');
     try { lease?.stop?.(); } catch (_) { /* The reader cannot interrupt audio capture. */ }
     if (!lease) return;
@@ -840,14 +854,11 @@
         if (observations.at(-1)?.capturedAt >= capturedAt) return;
         if (row.sceneCut===true) {
           lease.changedAt=display.captured;
-          showPlateState('화면 전환 · 새 발언자를 확인하고 있습니다.');
+          captions.dataset.cameraPending='true';
+          showPlateState('화면 전환 · 새 발언의 자막을 기다리고 있습니다.');
           window.CouncilTabCapture?.sceneCut?.(video);
           recordNameplate(observations,{capturedAt,matchedMembers:[],roles:[],split:false,usable:false,interrupted:true,sceneCut:true});
           return;
-        }
-        if (lease.changedAt && display.captured>lease.changedAt) {
-          showPlateState('');
-          lease.changedAt=0;
         }
         const observation = {capturedAt,matchedMembers,roles,split:row.split===true,usable:row.usable===true};
         if (!matchedMembers.length && !roles.length && !usableNameplate(observations.at(-1)) && !observations.at(-1)?.matchedMembers?.length) return;
@@ -882,10 +893,10 @@
   function meetingHints() {
     const agenda = (meeting.agenda || []).filter(item=>typeof item==='string').join(', ');
     const members = meeting.memberRoster?.candidateOnly ? '' : (meeting.members || []).filter(item=>typeof item==='string').join(', ');
-    const staff = (meeting.staffRoster || []).filter(row=>row && !row.candidateOnly && row.name && row.role)
-      .map(row=>row.role+' '+row.name).join(', ');
+    const staff = [...new Set((meeting.staffRoster || []).filter(row=>row && !row.candidateOnly && row.role)
+      .map(row=>row.role))].join(', ');
     return [meeting.title,agenda && '회의 안건: '+agenda,members && '위원 명단(출석 여부 미확인): '+members,
-      staff && '직책·이름 표기 참고: '+staff].filter(Boolean).join('. ').slice(0,500);
+      staff && '직책: '+staff].filter(Boolean).join('. ').slice(0,500);
   }
   function finishCapture(which, message, restorePlayer) {
     stopNameplates();
@@ -942,7 +953,12 @@
         text:cue.text.trim(),rawText:cue.rawText || cue.text,flags:Array.isArray(cue.flags) ? cue.flags : []};
       if (callbackId) callbackIds.set(callbackId,id);
       localCues = uniqueCues([...localCues,entry]);
-      updateLocalSpeakers();
+      if (which==='player' && nameplateLease?.changedAt && observed>=nameplateLease.changedAt) {
+        nameplateLease.changedAt=0;
+        delete captions.dataset.cameraPending;
+        showPlateState('');
+      }
+      updateLocalSpeakers('live',observed);
       personalRecord.cues = localCues;
       syncPersonal('live',true);
       if (!hasCaptureWarning) report('');

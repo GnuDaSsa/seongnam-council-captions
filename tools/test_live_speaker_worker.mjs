@@ -287,7 +287,9 @@ test('the actual 2853 oath retains its original evidence across sealing and lega
   const padding=Array.from({length:497},(_,i)=>cue('before-'+i,10000+i*2,'자료를 보겠습니다.'));
   await put(request,'captions',id,snapshot(id,[...padding,...rows]));
   const baseline=await expectedSpeaker('captions');
-  assert.deepEqual([baseline?.name,baseline?.role,baseline?.evidence],['이종빈','푸른도시사업소장',rows.map(row=>row.id)]);
+  assert.deepEqual([baseline?.name,baseline?.role,baseline?.roleOnly],['','소장',true]);
+  assert.doesNotMatch(JSON.stringify(baseline),/이종빈/);
+  assert.equal((await get(request,'captions',id)).cues.find(c=>c.id===signature.id)?.rawText,signature.rawText);
   await put(request,'captions',id,snapshot(id,Array.from({length:99},(_,i)=>cue('after-'+i,11120+2*i,'자료를 보겠습니다.')),1));
   const key='council-captions/'+id+'.json';
   const saved=objects.get(key), state=JSON.parse(saved.body);

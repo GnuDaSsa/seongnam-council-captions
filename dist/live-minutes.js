@@ -86,9 +86,11 @@
   function render(legacyCandidates) {
     const container = el('minutes-cues'); container.replaceChildren();
     const cueFields = new Map();
-    const candidateFor = cue => legacyCandidates
-      ? (Object.hasOwn(legacyCandidates,cue.id) ? legacyCandidates[cue.id] : undefined)
-      : cue.speaker;
+    const candidateFor = cue => {
+      const value=legacyCandidates ? (Object.hasOwn(legacyCandidates,cue.id) ? legacyCandidates[cue.id] : undefined) : cue.speaker;
+      const normalize=window.CouncilLiveSpeaker?.captionSpeaker;
+      return cue.speakerConfirmed || cue.source==='minutes_aligned' || !normalize ? value : normalize(value);
+    };
     const candidateCount = archive.cues.filter(candidateFor).length;
     if (!personalKey) el('minutes-speaker-filter').checked = false;
     el('minutes-speaker-filter-label').textContent = `발언자 후보만 보기 (${candidateCount}건)`;
@@ -353,7 +355,7 @@
       if (data.speakerAttributionApplied !== true) {
         evidence = await pendingNameplates;
         if (token !== version) return;
-        try { legacyCandidates = window.CouncilLiveSpeaker?.attribute(meeting, data.cues, evidence?.observations || [], data.gaps || []) || {}; }
+        try { legacyCandidates = window.CouncilLiveSpeaker?.attribute({...meeting,staffLabelsOnly:true}, data.cues, evidence?.observations || [], data.gaps || []) || {}; }
         catch (_) { legacyCandidates = {}; }
       }
       archive = {...data,nameplates:evidence?.observations || []};

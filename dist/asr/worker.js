@@ -35,7 +35,9 @@ async function decodeSpeech(features, prompt, maxTokens, beams=1) {
   return transcriber.tokenizer.decode(sequence.slice(prompt.length),{skip_special_tokens:true}).trim();
 }
 function suspectText(text) {
-  const compact=text.replace(/[\s\p{P}\p{S}]/gu,'');
+  // A normal budget amount (1,000,000,000) is not a phrase loop.
+  const compact=text.replace(/(?<![\d,])\d{1,3}(?:,\d{3}){1,7}(?![\d,])/gu,'#')
+    .replace(/[\s\p{P}\p{S}]/gu,'');
   return compact.length>=12 && /(.{2,20}?)\1{3,}/u.test(compact);
 }
 
@@ -109,6 +111,11 @@ async function recognizeSmall(data) {
   const decoded=await decode(firstBeams);
   let text=spoken(decoded);
   if (decoded && !text) return {text:'',rejected:false};
+  // With only a short burst of energy the decoder can generate a TV sign-off.
+  // Preserve brief genuine answers such as "네" and "맞습니다".
+  const unusable=value=>(voicedSeconds<.18 && letters(value).length>5) ||
+    /\uFFFD|(?:,\s*(\d{3}))(?:,\s*\1){7}(?!\d)/u.test(value);
+  if (unusable(text)) return {text:'',rejected:true};
   // VOD 5483 30:32: across several speakers Whisper echoed only the
   // committee name. Never propagate a repeated hint into the next prompt.
   const hintOnly=value=>{
@@ -146,6 +153,7 @@ async function recognizeSmall(data) {
       } catch { /* An optional split must not discard the completed first pass. */ }
     }
   }
+  if (unusable(text)) return {text:'',rejected:true};
   const rejected=hintOnly(text) || suspectText(text) || (!text && voicedSeconds>=2.4);
   if (text && !rejected) previousText=text.slice(-300);
   return {text,rejected};
@@ -183,7 +191,10 @@ self.onmessage = async ({data}) => {
       committeeHint=letters(hints.match(/(?:의회운영|행정교육|경제환경|문화복지체육|도시건설|예산결산특별|윤리특별)위원회|본회의/u)?.[0] || '');
       if (sharedGrade || (data.mediaTimeline && hints)) {
         const {tokenizer}=transcriber;
-        meetingTokens=contextTokens(councilTerms+' '+hints).slice(0,72);
+        // Long agenda strings exceeded the prompt budget and could stop in
+        // the middle of a Korean syllable. A roster is not evidence of speech.
+        const topic=sharedGrade && !data.mediaTimeline && committeeHint ? committeeHint : hints;
+        meetingTokens=contextTokens(councilTerms+' '+topic).slice(0,72);
         decoderPrefix={
           previous:tokenizer.encode('<|startofprev|>',null,{add_special_tokens:false})[0],
           transcribe:[transcriber.model.config.decoder_start_token_id,

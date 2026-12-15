@@ -79,6 +79,53 @@
     return count;
   }
 
+  // 명패에 남은 직책이나 일반어만으로 사람을 추정하지 않는다. '이군수'처럼
+  // 완전한 이름의 일부가 직책과 같은 경우를 위해 전체 토큰만 검사한다.
+  const PLATE_LABEL = /^(?:의회|시의회|성남|성남시|성남시의회|위원회|상임위|의원님|위원님|부?위원장|부?의장|전문위원|의사팀|주무관|담당관|사무국장|군수|(?:국|과|실|팀|부|단|소|원|구|시|센터|본부)장|대표이사|의사|예산|결산|심사|정회|산회|회의|답변|공무원|집행부|담당자)$/u;
+
+  function closePlateSyllable(read, target, cost) {
+    if (differingSyllables(read,target)!==1) return false;
+    if (cost===1) return true;
+    // Two small strokes may change both vowel and coda in the same given-name
+    // syllable (규/군, 글/군). Do not relax a surname or an arbitrary substitution.
+    if (cost!==2 || read[0]!==target[0]) return false;
+    const i=read[1]===target[1] ? 2 : 1;
+    const [a,b,c]=jamo(read[i]),[x,y,z]=jamo(target[i]);
+    const nearVowel=['ㅏㅑ','ㅓㅕ','ㅐㅒ','ㅔㅖ','ㅗㅛ','ㅜㅠ','ㅡㅜ','ㅡㅗ']
+      .some(pair=>pair.includes(b) && pair.includes(y));
+    return a===x && nearVowel && (!c || !z || (c==='ㄹ' && z==='ㄴ') || (c==='ㄴ' && z==='ㄹ'));
+  }
+
+  /** 명패 판독 전용. 이전 발언자·음성 호명에 가산점을 주지 않는다.
+   * allowPartial은 명패 영역에서 반복 확인할 때에만 호출자가 켠다. */
+  function matchPlate(heard, roster, options={}) {
+    const read=typeof heard==='string' ? heard.normalize('NFC').replace(/\s+/gu,'') : '';
+    if (!/^[가-힣]{2,4}$/u.test(read) || NOT_NAME.test(read) || PLATE_LABEL.test(read)) return '';
+    const members=(Array.isArray(roster) ? roster : []).map(row=>clean(typeof row==='string'?row:row?.name))
+      .filter(name=>/^[가-힣]{2,4}$/u.test(name) && !NOT_NAME.test(name) && !PLATE_LABEL.test(name));
+    const omit=options?.excludeNames;
+    const excluded=normalizeRoster(omit instanceof Set ? [...omit] : omit);
+    if (!members.length || excluded.includes(read)) return '';
+    const exact=members.filter(name=>name===read);
+    if (exact.length) return exact.length===1 ? read : '';
+    const candidates=[...members,...excluded].filter(name=>name.length===3);
+    if (read.length===2 && options?.allowPartial===true) {
+      const hits=candidates.filter(name=>name.startsWith(read) || name.endsWith(read) || name[0]+name[2]===read);
+      return hits.length===1 && members.includes(hits[0]) ? hits[0] : '';
+    }
+    if (read.length!==3) return '';
+    // Keep staff as blocking alternatives. A second changed syllable costs an
+    // extra point, so a close single-glyph error outranks a different full name.
+    const ranked=candidates.map(name=>{
+      const cost=syllableDistance(read,name);
+      return {name,cost,score:cost+(differingSyllables(read,name)>1 ? 1 : 0)};
+    }).sort((a,b)=>a.score-b.score);
+    const [best,next]=ranked;
+    if (!best || (next && next.score-best.score<2) || !members.includes(best.name) ||
+        !closePlateSyllable(read,best.name,best.cost)) return '';
+    return best.name;
+  }
+
   /** 명패 관측 이름(2순위)은 DB 명단(1순위) 안의 이름만 남긴다. 명단 밖 이름은 절대 쓰지 않는다. */
   function preferredMembers(options, members, excluded) {
     return new Set(normalizeRoster(options?.preferredNames)
@@ -205,5 +252,5 @@
     return {text: output, changed: changes.length > 0, changes};
   }
 
-  return Object.freeze({jamo, distance, matchMember, matchStaff, correct, NOT_NAME});
+  return Object.freeze({jamo, distance, matchMember, matchPlate, matchStaff, correct, NOT_NAME});
 });
