@@ -63,7 +63,7 @@
           url:'https://www.sncouncil.go.kr/kr/news/bbsLaw.do?flag=&key=ba8979de01935510fd52841190bc27229448bccfa429b22275a4e9a5c4d0c4a2ec48baaeae9a9d24&keyword=&pageNum=2&reform=view'}),
       ]),
     }),
-    version: '2026-12-15.17',
+    version: '2026-12-15.18',
     // Display only. Do not turn corrected spelling into a person lookup.
     officeCorrections: Object.freeze({'자원수란과장':'자원순환과장'}),
     turnBreakSeconds: 45,

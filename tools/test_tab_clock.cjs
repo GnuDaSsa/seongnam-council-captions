@@ -263,5 +263,24 @@ async function checkUnexpectedModel() {
  assert.equal(ahead.length,1);assert.equal(ahead[0].observedAt,12000);
  assert.equal(holes.length,0);
  window.CouncilTabCapture.stop();assert.equal(closed,1);
+ // The first HLS fragments routinely arrive before the browser model starts.
+ // Keep the same bounded first window, and never discard the extra PCM.
+ await window.CouncilTabCapture.startPlayer({video:preVideo,quality:'shared-grade',
+   aheadFeed:handler=>{push=handler;return ()=>closed++;},
+   onCue:cue=>ahead.push(cue),onGap:gap=>holes.push(gap)});
+ push(new Float32Array(16000*16).fill(.05),0);
+ assert.ok(!worker.messages.some(m=>m.type==='audio'));
+ worker.onmessage(smallReady);
+ const firstJob=worker.messages.find(m=>m.type==='audio');
+ assert.equal(firstJob.start,0);
+ assert.equal(firstJob.end,10);
+ assert.equal(firstJob.samples.length,160000);
+ worker.onmessage({data:{type:'result',start:0,end:10,text:'위원회 질의를 시작합니다.'}});
+ push(new Float32Array(16000*10).fill(.05),16);
+ const secondJob=worker.messages.filter(m=>m.type==='audio')[1];
+ assert.equal(secondJob.start,10);assert.equal(secondJob.end,26);
+ assert.equal(secondJob.samples.length,256000);
+ assert.equal(holes.length,0);
+ window.CouncilTabCapture.stop();assert.equal(closed,2);
  console.log('PASS: personal live captions use Small for player and tab audio, preserve the first speech, and report gaps without downgrading');
 })().catch(e=>{console.error(e);process.exitCode=1});

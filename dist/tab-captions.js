@@ -404,7 +404,9 @@
           // Whisper pads even short inputs to 30 s. Start at the first natural
           // break, then avoid many short jobs while the decoder is occupied.
           const idle=s.ready && !s.busy && !s.pending.length;
-          const opening=idle && firstSpeech && voiceSeen;
+          // Buffered HLS often supplies 16 s before the model is initialized.
+          // Bound its first voiced job just as when the model is already warm.
+          const opening=firstSpeech && voiceSeen && (idle || (buffered && !s.ready && !s.pending.length));
           const pressure=!idle || decodeRatio>0.85;
           const minSeconds=opening ? 4.5 : 5;
           const pause=opening || length>=13*rate ? 0.4 : pressure && voiceSeen ? 1.1 : 0.7;
