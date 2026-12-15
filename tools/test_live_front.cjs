@@ -915,6 +915,52 @@ async function run() {
     assert.equal(context.exported.speechRows[2].speaker,'이군수 의원');
     assert.equal(context.exported.speechRows[3].speaker,'직접 확인');
   }
+  {
+    const review={...official,id:'2998',title:'소관 안건 설명 위원회',
+      officialPage:'https://cast.sncouncil.go.kr/live/flashPlayer.jsp?live_no=2998'};
+    let reader;
+    context.window.CouncilLiveNameplates={observe(options){reader=options;return ()=>{};}};
+    const engine=require('../dist/live-speaker.js'), beforeCut=[];
+    context.window.CouncilLiveSpeaker={...engine,attribute(...args){
+      if (args[4]?.before?.length) beforeCut.push({prior:args[4].before,current:args[1],member:args[4].memberConflicts,stop:args[4].conflicts});
+      return engine.attribute(...args);
+    }};
+    scheduleData={...scheduleData,meetings:[...scheduleData.meetings,review]};
+    await refresh();
+    chooseCommittee(review.id);
+    player.handlers.playing();
+    const origin=Date.now(), utter=(n,text)=>active.onCue({id:'presentation-'+n,start:n*5,end:(n+1)*5,
+      observedAt:origin+n*5000,text,rawText:text});
+    const cut=n=>reader.onObservation({capturedAt:new Date(origin+n*1000).toISOString(),
+      sceneCut:true,matchedMembers:[],roles:[],split:false});
+    utter(0,'안녕하십니까? 기업육성국장 한가름입니다.');
+    cut(5); cut(6);
+    utter(1,'설명에 앞서 담당 과장을 소개해 드리겠습니다.');
+    cut(10); cut(11);
+    utter(2,'박보람 기업지원과장입니다.');
+    assert.equal(latestCaptionSpeaker(),'국장','a closed shot can supply only a bounded, text-only list context');
+    assert.equal(beforeCut.at(-1).current.length,1);
+    assert.ok(beforeCut.at(-1).prior.every(cue=>!cue.speaker && !cue.id),'no prior identity or speaker evidence is shared');
+    cut(15);
+    utter(3,'안녕하십니까? 기업지원과장 박보람입니다.');
+    assert.equal(latestCaptionSpeaker(),'과장','an independent introduction ends the list');
+    utter(4,'설명에 앞서 담당 팀장을 소개하겠습니다.');
+    cut(25);
+    utter(5,'조하늘 지원팀장입니다.');
+    assert.equal(latestCaptionSpeaker(),'과장');
+    reader.onObservation({capturedAt:new Date(origin+26500).toISOString(),
+      matchedMembers:[],roles:['위원장'],split:false,usable:false});
+    assert.equal(latestCaptionSpeaker(),'발언자 미확인','a conflicting chair plate cannot promote the person being announced');
+    // Cut just before the next cue so that 26.5s belongs to the closed shot.
+    cut(29.9);
+    utter(6,'나여름 기업육성팀장입니다.');
+    assert.deepEqual(Array.from(beforeCut.at(-1).member),[origin+26500]);
+    assert.deepEqual(Array.from(beforeCut.at(-1).stop),[]);
+    assert.equal(latestCaptionSpeaker(),'발언자 미확인','do not restore the list under the next shot after a conflict');
+    cut(35);
+    utter(7,'안녕하십니까? 기업육성팀장 나여름입니다.');
+    assert.equal(latestCaptionSpeaker(),'팀장','a new greeting can establish a fresh title');
+  }
   console.log('PASS: player and tab speaker attribution, roster refresh, shared archive, name cleanup, verified OCR, raw evidence, manual minutes edits and exports');
 }
 run().catch(error=>{console.error(error);process.exitCode=1});

@@ -9,6 +9,166 @@ const rows=lines=>lines.map((text,i)=>({id:'c'+i,text,rawText:text,flags:[],star
   observedAt:new Date(Date.parse('2026-12-15T00:00:00Z')+i*8000).toISOString(),capture:'player'}));
 const run=(lines,m=meeting)=>api.attribute(m,rows(lines));
 
+const report = [
+  '미래성장국장님 나오셔서 간부 공무원 소개하시고 총괄 설명해 주시기 바랍니다.',
+  '안녕하십니까? 미래성장국장 강하늘입니다.',
+  '위원 여러분께 감사의 말씀을 드립니다. 심사에 앞서 담당 과장을 소개해 드리겠습니다.',
+  '이보람 산업지원과장입니다. 지 1영 기획 지원 과장입니다.',
+  '한가름 지역경제과장입니다.',
+  '송다은 창업지원과장입니다.',
+  '미래성장국 소관 안건은 기업지원 출연안과 보증기금 출연안.',
+  '지역경제과의 창업 조례안과 창업지원과의 민간위탁 동의안.',
+  '일부 개정조례안 등 총 4건입니다. 지방재정법 제18조에 따라 사전 의견을',
+  '구하는 사항입니다.',
+  '고맙습니다.',
+  '국장님께 질의하실 위원님 계시면 질의해 주시기 바랍니다.'
+];
+const shot=(seconds,extra={})=>({capturedAt:new Date(Date.parse('2026-12-15T00:00:00Z')+seconds*1000).toISOString(),
+  personalPlate:true,interrupted:true,sceneCut:true,boundary:true,matchedMembers:[],roles:[],...extra});
+test('only an explicit presenter introduces the listed officers, never transfer a name or floor across a shot',()=>{
+  for(const plates of [[],[16,17.5,18,24,32.7,40.7,41,79.99].map(t=>shot(t))]) {
+    const cues=rows(report), out=api.attribute(meeting,cues,plates);
+    for(let i=1;i<=8;i++) {
+      const who=out['c'+i];
+      assert.deepEqual([who?.role,who?.name,who?.roleOnly],['국장','',true],'presenter c'+i);
+    }
+    assert.equal(out.c9,undefined); assert.equal(out.c10,undefined);
+    assert.equal(out.c11?.role,'의사진행자');
+    assert.doesNotMatch(JSON.stringify(out),/강하늘|한가름|송다은/);
+    assert.equal(api.summarizeTurnState(meeting,cues.slice(0,6),plates).officialName,'');
+  }
+});
+
+test('an announcement vetoes a listed title without a verified presenter; a fresh greeting or actual handoff is independent',()=>{
+  for(const announce of ['담당 팀장을 소개하도록 하겠습니다.','팀장을 소개드리겠습니다.','담당 팀장을 소개해 드리겠습니다.']) {
+    const cues=rows([announce,'김산하 기획팀장입니다.','장하나 지원팀장입니다.']);
+    for(const plates of [[],[shot(8),shot(16)]]) {
+      const out=api.attribute(meeting,cues,plates);
+      assert.ok(!out.c1 && !out.c2,announce);
+    }
+  }
+  const start=['안녕하십니까? 재정지원과장 문보람입니다.','팀장을 소개하도록 하겠습니다.'];
+  const one=api.attribute(meeting,rows([...start,'김하늘 세정팀장입니다.']),[shot(16)]);
+  assert.equal(one.c1?.role,'과장'); assert.equal(one.c2?.role,'과장');
+  for(const greeting of ['안녕하십니까? 세정팀장 김하늘입니다.','저는 세정팀장 김하늘입니다.']) {
+    const handoff=api.attribute(meeting,rows([...start,greeting]),[shot(16)]);
+    assert.equal(handoff.c2?.role,'팀장');
+  }
+  const assigned=api.attribute(meeting,rows([...start,'세정팀장님 나오셔서 보고해 주시기 바랍니다.','안녕하십니까? 세정팀장 김하늘입니다.']),[shot(16)]);
+  assert.equal(assigned.c2?.role,'의사진행자');
+  assert.equal(assigned.c3?.role,'팀장');
+});
+
+test('a report list stops at contradictory evidence and cannot turn an ordinary fragment into a report',()=>{
+  const cuts=[shot(24)];
+  for(const delta of [{flags:['mixed']},{flags:['low_confidence']},{speakerConfirmed:true,speaker:{name:'직접 지정'}},
+    {source:'minutes_aligned'},{text:'김가나 의원입니다. 질의하겠습니다.'},{text:'“한가름 지역경제과장입니다”라고 했습니다.'},
+    {text:'기획팀장입니다. 저희가 직접 답변하겠습니다.'},{capture:'tab'}]) {
+    const cues=rows(report); Object.assign(cues[3],delta);
+    assert.notEqual(api.attribute(meeting,cues,cuts).c3?.role,'국장',JSON.stringify(delta));
+  }
+  for(const marker of [shot(22,{sceneCut:false}),shot(26,{sceneCut:false,interrupted:false,matchedMembers:['김가나']})]){
+    assert.notEqual(api.attribute(meeting,rows(report),[...cuts,marker]).c3?.role,'국장');
+  }
+  for (const role of ['의원','위원','의장','부의장','위원장','부위원장','과장']) {
+    const marker=shot(26,{sceneCut:false,interrupted:false,roles:[role]});
+    assert.equal(api.attribute(meeting,rows(report),[...cuts,marker]).c3?.role==='국장',role==='과장',role);
+  }
+  const gap=[{start:shot(23).capturedAt,end:shot(24.5).capturedAt}];
+  assert.notEqual(api.attribute(meeting,rows(report),cuts,gap).c3?.role,'국장');
+  const cues=rows(report);cues[6].text=cues[6].rawText='환경안전국 소관 예산안과 개정조례안입니다.';
+  assert.notEqual(api.attribute(meeting,cues,cuts).c6?.role,'국장');
+});
+
+test('a presentation call is usable only if clean, timely, addressed to that office and immediately connected to the introduction',()=>{
+  const plain=rows(report); plain[1].text=plain[1].rawText='미래성장국장 강하늘입니다.';
+  const cuts=[shot(24)];
+  assert.equal(api.attribute(meeting,plain,cuts).c3?.role,'국장');
+  for(const delta of [{rejected:true},{flags:['mixed']},{flags:['segment_review']},{speakerConfirmed:true},
+    {source:'minutes_aligned'},{start:-24,end:-16},{observedAt:shot(-100).capturedAt},
+    {text:'미래성장국장님께 말씀드렸습니다. 다른 분이 나오셔서 총괄 설명해 주시기 바랍니다.'}]) {
+    const changed=[{...plain[0],...delta,rawText:delta.text || plain[0].text},...plain.slice(1)];
+    assert.notEqual(api.attribute(meeting,changed,cuts).c3?.role,'국장',JSON.stringify(delta));
+    const greeting=[changed[0],...rows(report).slice(1)];
+    assert.notEqual(api.attribute(meeting,greeting,cuts).c6?.role,'국장',JSON.stringify(delta));
+  }
+  assert.notEqual(api.attribute(meeting,plain,cuts,[{start:shot(7).capturedAt,end:shot(8).capturedAt}]).c3?.role,'국장');
+  assert.notEqual(api.attribute(meeting,plain,[...cuts,shot(7,{sceneCut:false})]).c3?.role,'국장');
+  const partial=plain.slice(3);
+  for(const delta of [{text:23},{flags:{}},{flags:'name'}]) {
+    const before=[{...plain[0],...delta},...plain.slice(1,3)];
+    assert.notEqual(api.attribute(meeting,partial,cuts,[],{before}).c3?.role,'국장');
+    assert.notEqual(api.attribute(meeting,[...before,...partial],cuts).c3?.role,'국장');
+  }
+  const switched=rows(report);
+  switched[6].text=switched[6].rawText='미래성장과 소관 예산안과 개정조례안입니다.';
+  assert.notEqual(api.attribute(meeting,switched,cuts).c6?.role,'국장');
+  assert.notEqual(api.attribute(meeting,rows(report),[...cuts,shot(50)]).c6?.role,'국장');
+});
+
+test('a conflicting council plate withholds both the presenter and listed staff until the list actually ends',()=>{
+  const cues=rows([report[1],'담당 과장을 소개해 드리겠습니다.','한가름 지역경제과장입니다.',
+    '이보람 기획예산과장입니다.','박민지 기업지원과장입니다.',
+    '기업지원과장님 나오셔서 보고해 주시기 바랍니다.','안녕하십니까. 기업지원과장 박민지입니다.']);
+  const cuts=[shot(16),shot(24),shot(32),shot(40)];
+  for(const plate of [{matchedMembers:['김가나']},{visibleMembers:['김가나']},{hasMember:true},
+    ...['위원','의원','위원장','부위원장','의장','부의장'].map(role=>({roles:[role]}))]) {
+    const out=api.attribute(meeting,cues,[...cuts,shot(18,{sceneCut:false,interrupted:false,...plate})]);
+    assert.equal(out.c1?.role,'국장');
+    for(const id of ['c2','c3','c4']) assert.equal(out[id],undefined,id+JSON.stringify(plate));
+    assert.equal(out.c5?.role,'의사진행자'); assert.equal(out.c6?.role,'과장');
+  }
+  const later=api.attribute(meeting,cues,[...cuts,shot(25,{sceneCut:false,interrupted:false,roles:['의장']})]);
+  assert.equal(later.c2?.role,'국장');
+  assert.ok(!later.c3 && !later.c4);
+  const history={before:cues.slice(0,3),memberConflicts:[Date.parse(shot(18).capturedAt)]};
+  const next=api.attribute(meeting,cues.slice(3),cuts.slice(1),[],history);
+  assert.ok(!next.c3 && !next.c4);
+  const stopped=api.attribute(meeting,cues.slice(3),cuts.slice(1),[],{before:history.before,conflicts:history.memberConflicts});
+  assert.equal(stopped.c3?.role,'과장','an actual interruption ends the old list');
+  const joined=rows([report[1],'담당 과장을 소개하겠습니다. 조하늘 경제정책과장입니다.','서하늘 공원과장입니다.']);
+  const inline=api.attribute(meeting,joined,[shot(16),shot(12,{sceneCut:false,interrupted:false,roles:['의원']})]);
+  assert.ok(!inline.c1 && !inline.c2);
+});
+
+test('another introduction, a title being addressed or a reply is not a continuation of an officer list',()=>{
+  for(const intro of ['지역경제과장 한가름입니다. 담당 팀장을 소개하겠습니다.',
+    '위원장입니다. 간부 공무원을 소개하겠습니다.','저는 세정과장입니다. 담당 팀장을 소개하겠습니다.']) {
+    const cues=rows([report[1],intro,'김지은 지역경제팀장입니다.']);
+    for(const cuts of [[],[shot(8),shot(16)]]) {
+      const result=api.attribute(meeting,cues,cuts);
+      assert.notEqual(result.c1?.role,'국장',intro);
+      assert.notEqual(result.c2?.role,'국장',intro);
+    }
+  }
+  for(const text of ['답변은 지역경제과장입니다.','의원님 담당과장입니다.','위원장 지역경제과장입니다.',
+    '답변드릴 지역경제과장입니다.','질의는 지역경제과장입니다.','과장님 지역경제과장입니다.','발언은 담당과장입니다.']) {
+    const cues=rows([report[1],report[2],text]);
+    assert.notEqual(api.attribute(meeting,cues,[shot(16)]).c2?.role,'국장',text);
+  }
+  const list=rows(['안녕하십니까? 세정과장 이하늘입니다.','담당 팀장을 소개하겠습니다.','한가름 팀장입니다.']);
+  assert.notEqual(api.attribute(meeting,list,[shot(16)]).c2?.role,'팀장');
+  for (const lead of ['지역경제과장 한가름입니다!', '국장님 수고하셨습니다.', '위원장으로서']) {
+    const list=rows([report[1],lead+' 위원 여러분께 감사드립니다.','재정지원 팀장들을 소개하겠습니다.','김지은 세정팀장입니다.']);
+    for(const cuts of [[],[shot(16),shot(24)]]) {
+      const out=api.attribute(meeting,list,cuts);
+      assert.notEqual(out.c2?.role,'국장',lead);
+      assert.notEqual(out.c3?.role,'국장',lead);
+    }
+  }
+});
+test('a notice with an attached first item accepts only a complete list and respects manual checks even without cuts',()=>{
+  const cues=rows([report[1],'위원 여러분께 감사드립니다.',
+    '총괄 설명에 앞서 공무원을 소개하겠습니다. 김보람 재정지원 과장입니다.',
+    '이하늘 지역경제과장입니다.','미래산업과장은 교육 중으로 다른 부서에서 대신 참석했습니다.']);
+  const out=api.attribute(meeting,cues);
+  assert.equal(out.c2?.role,'국장'); assert.equal(out.c3?.role,'국장'); assert.equal(out.c4,undefined);
+  const locked=api.attribute(meeting,cues,[],[],{confirmed:c=>c===cues[0]});
+  assert.ok(!locked.c2 && !locked.c3);
+  cues[2].text=cues[2].rawText+=' 누구신가요?';
+  assert.notEqual(api.attribute(meeting,cues).c2?.role,'국장');
+});
+
 test('caption labels remove personal details and retain the longest relevant office suffix',()=>{
   for (const [role,rank] of [['의회사무국장','국장'],['AI혁신국장','국장'],['자원순환과장','과장'],['소통관','소통관'],
     ['공보관','공보관'],['법무담당관','담당관'],['총괄팀장','팀장'],['수석전문위원','전문위원'],['주무관','주무관'],

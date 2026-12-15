@@ -288,6 +288,123 @@
     }
     return (cue,name)=>!denied.has(idOf(cue)) || (!!name && denied.get(idOf(cue))===name);
   }
+  // An officer reading a list is not each person introduced. This parser sees
+  // no roster or speaker state and returns only a rank (or a veto) per item.
+  const listNotice=/(간부(?:공무원)?|공무원|직원|과장|팀장)(?:님)?(?:들)?(?:을|를)?(?:먼저)?소개(?:해드리겠습니다|드리겠습니다|하겠습니다|하도록하겠습니다|올리겠습니다)[.!。！]?$/u;
+  const listHandoff=/입니다|안녕하|저는|수고하셨|고생하셨|(?:위원장|의장)으로서|말씀드리겠습니다|대리로|나오셔서|발언해|질의|답변해|주시기바랍니다|[?？]/u;
+  const councilPlateRole=/^(?:부?위원장|부?의장|위원|의원)$/u;
+  const listHost=/^(안녕하십니까[?!.。！？]?|안녕하세요[?!.。！？]?|저는)?([가-힣A-Z]{1,20}?(국장|실장|소장|과장|팀장|본부장|센터장))[가-힣]{2,4}입니다[.!。！]?$/u;
+  const listEntry=/^(?:[가-힣]{2,4}|[가-힣]\s*\d\s*[가-힣])\s+([가-힣A-Za-z0-9 ]{0,24}?)(과장|팀장|소장|담당관|센터장)입니다$/u;
+  function listedOffices(parts,topic) {
+    const explicit=['과장','팀장'].includes(topic);
+    const offices=[];
+    for (const part of parts) {
+      if (/저는|제가|안녕|우리|저희|다음은|이분은|의원|위원|의장|답변|질의|질문|발언|말씀|님|소개|대리|대신|보고드/u.test(part)) return null;
+      const item=listEntry.exec(part);
+      if (!item || (explicit ? topic!==item[2] : !item[1])) return null;
+      offices.push(item[1].replace(/\s/g,'')+item[2].slice(0,-1));
+    }
+    return offices;
+  }
+  function officeAnnouncements(cues,observations,gaps,context) {
+    const ranks=new Map();
+    const before=Array.isArray(context?.before) ? context.before.slice(-12) : [];
+    const mentionsList=cue=>typeof cue?.text==='string' && cue.text.includes('소개');
+    if (!cues.some(mentionsList) && !before.some(mentionsList)) return ranks;
+    const rows=before.concat(cues), current=new Set(cues);
+    const words=cue=>typeof cue?.text==='string' ? officeSpeech(cue.text).replace(/\s/g,'') : '';
+    const plates=Array.isArray(observations)?observations:[];
+    const cuts=plates.filter(row=>row?.sceneCut).map(row=>captureTime(row.capturedAt));
+    const interruptions=plates.filter(row=>row?.interrupted && !row.sceneCut)
+      .map(row=>captureTime(row.capturedAt)).concat(context?.conflicts || []);
+    const members=plates.filter(row=>row && !row.sceneCut &&
+      (row.hasMember || row.matchedMembers?.length || row.visibleMembers?.length ||
+       (Array.isArray(row.roles) && row.roles.some(role=>councilPlateRole.test(clean(role))))))
+      .map(row=>captureTime(row.capturedAt)).concat(context?.memberConflicts || []);
+    function memberConflict(cue,previous) {
+      const at=captureTime((previous || cue).observedAt);
+      const end=captureTime(cue.observedAt)+(number(cue,'end')-number(cue,'start'))*1000;
+      return members.some(t=>t>=at && t<end);
+    }
+    function reliable(cue,previous,list=false) {
+      if (typeof cue?.text!=='string' || !cue.text.trim() || (cue.flags!=null && !Array.isArray(cue.flags)) ||
+          cue.rejected || cue.provisional || cue.stage==='draft' || cue.speakerConfirmed || cue.speaker?.confirmed ||
+          cue.source==='minutes_aligned' || typeof cue.speaker==='string' || (current.has(cue) && context?.confirmed?.(cue)) ||
+          (cue.flags || []).some(f=>UNCERTAIN.has(f) || acousticBadFlags.has(f) || ['multi_speaker','mixed_speaker'].includes(f)) ||
+          (cue.rawText!=null && (typeof cue.rawText!=='string' || clean(cue.rawText)!==textOf(cue))) ||
+          /["'“”‘’「」『』]|대독|대신|인용|라고\s*(?:말|하|소개)/u.test(textOf(cue)) ||
+          DASH_TURN.test(textOf(cue)) || MIXED_TURN.test(textOf(cue)) || mixedHandoff(textOf(cue))) return false;
+      const time=captureTime(cue.observedAt), start=number(cue,'start'), length=number(cue,'end')-start;
+      const at=previous ? captureTime(previous.observedAt) : time;
+      if (!Number.isFinite(time) || !Number.isFinite(at) || !(length>0 && length<=20) ||
+          gapTouches(previous || cue,cue,gaps) || interruptions.some(t=>t>=at && t<time+length*1000) ||
+          (!list && memberConflict(cue,previous))) return false;
+      if (!previous) return true;
+      const delta=start-number(previous,'end');
+      return cue.capture===previous.capture && delta>=-0.15 && delta<=3 &&
+        Math.abs((time-at)/1000-(start-number(previous,'start')))<1;
+    }
+    for (let i=0;i<rows.length;i++) {
+      const announcement=rows[i];
+      if (!mentionsList(announcement) || !reliable(announcement,null,true)) continue;
+      const parts=textOf(announcement).split(/[.!。！]/u).map(clean).filter(Boolean);
+      const mark=parts.findIndex(part=>listNotice.test(part.replace(/\s/g,'')));
+      if (mark<0) continue;
+      const lead=parts.slice(0,mark+1).join('').replace(/\s/g,'');
+      const notice=listNotice.exec(lead);
+      const initial=listedOffices(parts.slice(mark+1),notice[1]);
+      if (!initial || /[?？]|나오셔서|발언해|질의|답변해|주시기바랍니다/u.test(lead)) continue;
+      let k=i-1;
+      if (k>=0 && /감사(?:의말씀을|를)?드립니다[.!。！]?$/u.test(words(rows[k])) &&
+          !listHandoff.test(words(rows[k])) &&
+          reliable(rows[k]) && reliable(announcement,rows[k])) k--;
+      const host=rows[k], intro=listHost.exec(words(host));
+      const invitation=rows[k-1], call=words(invitation);
+      const called=intro && reliable(invitation) && reliable(host,invitation) && !uncertain(invitation) &&
+        new RegExp(escapeRegExp(intro[2])+'님(?:나오셔서|나와서|(?:총괄)?(?:설명|보고|말씀)해)[^.!?。！？]{0,100}주(?:시기바랍니다|십시오|세요)[.!。！]?$','u').test(call);
+      let rank=!listHandoff.test(lead) && intro && (intro[1] || called) && reliable(host) && reliable(rows[k+1],host) ? intro[3] : '';
+      if ((rank || initial.length) && current.has(announcement)) ranks.set(announcement,rank);
+      const departments=new Set(initial);
+      let j=i+1;
+      for (;j<rows.length && j<=i+10;j++) {
+        const cue=rows[j];
+        if (number(cue,'end')-number(announcement,'start')>75 || !reliable(cue,rows[j-1],true)) break;
+        // The only multi-title exception is a whole cue made of name-first
+        // list entries. It cannot relax uncertain() for any ordinary dialogue.
+        const entries=listedOffices(textOf(cue).split(/[.!。！]/u).map(clean).filter(Boolean),notice[1]);
+        if (!entries?.length) break;
+        // A member on camera vetoes the presenter. The words are still a
+        // roll call, so no listed officer may become a new speaker either.
+        if (memberConflict(cue,rows[j-1])) rank='';
+        for (const item of entries) departments.add(item);
+        if (current.has(cue)) ranks.set(cue,rank);
+      }
+      // A short agenda enumeration needs fresh, explicit subject matter on
+      // every cue. Never extend a report to an isolated courtesy or fragment.
+      if (!rank || !called || !/총괄(?:설명|보고)/u.test(call) || departments.size<2 || rank!=='국장') continue;
+      const department=intro[2].slice(0,-2);
+      for (let n=0;n<3 && j+n<rows.length;n++) {
+        const cue=rows[j+n], text=words(cue);
+        const end=captureTime(cue.observedAt)+(number(cue,'end')-number(cue,'start'))*1000;
+        if (!reliable(cue,rows[j+n-1]) || number(cue,'end')-number(host,'start')>105 ||
+            cuts.some(t=>t>=captureTime(rows[j].observedAt) && t<end) ||
+            /[?？]|(?:의원|위원|장)님|질의|답변|나오셔서|주시기바랍니다|안녕|저는|선포/u.test(text)) break;
+        const topics=(text.match(/출연안|동의안|조례안|예산안|승인안|결산안/gu) || []).length;
+        if (n===0) {
+          // A vowel error on the bureau suffix is acceptable only with the
+          // full department stem, the same onset/coda and several agenda items.
+          const suffix=text.charCodeAt(department.length)-0xac00, bureau='국'.charCodeAt(0)-0xac00;
+          const same=suffix===bureau || (department.length>=3 && Math.floor(suffix/588)===Math.floor(bureau/588) && suffix%28===bureau%28);
+          if (topics<2 || !text.startsWith(department) || !same || !text.slice(department.length+1).startsWith('소관')) break;
+        }
+        if (n===1 && !(topics>=2 && [...departments].filter(d=>text.includes(d)).length>=2)) break;
+        if (n===2 && !(topics && /총\d+건/u.test(text) && /제\d+조/u.test(text))) break;
+        if (current.has(cue)) ranks.set(cue,rank);
+      }
+    }
+    return ranks;
+  }
+
   function registeredStaffIntro(meeting,cue,previous,ordered,gaps,observedName,mayUsePriorStaff) {
     const rows=meeting.registeredVodStaffRoster;
     if (!Array.isArray(rows) || rows.length!==1) return null;
@@ -1654,7 +1771,7 @@
     return names.includes(spoken);
   }
 
-  function meetingTurnModel(meeting, ordered, result, observations, gaps, visible, mayUsePriorStaff, ocrConflicts = new Set(), boundaries = [], personalIndex = null) {
+  function meetingTurnModel(meeting, ordered, result, observations, gaps, visible, mayUsePriorStaff, ocrConflicts = new Set(), boundaries = [], personalIndex = null, listRanks = null) {
     if (ordered.some(({cue}) => cue.audioPodium)) return idleTurnState();
     const isPlenary = clean(meeting?.title).includes('본회의');
     const roster = Array.isArray(meeting?.members) ? meeting.members : [];
@@ -1785,6 +1902,11 @@
       const start = number(cue, 'start');
       const end = number(cue, 'end');
       let existing = result[id];
+      if (listRanks?.has(cue)) {
+        resetAll();
+        advance(cue,'',start,end);
+        continue;
+      }
       const personal=personalIndex || cue.capture==='player' || cue.capture==='tab';
       if (personal) {
         // Conflicting plates can veto an inherited label. Choosing another
@@ -2444,10 +2566,34 @@
     return publicTurnState(attributeWithState(meeting, cues, observations, gaps).state);
   }
 
-  function attribute(meeting,cues,observations=[],gaps=[]) {
-    return attributeWithState(meeting,cues,observations,gaps).result;
+  function attribute(meeting,cues,observations=[],gaps=[],officeContext) {
+    return attributeWithState(meeting,cues,observations,gaps,officeContext).result;
   }
-  function attributeWithState(meeting,cues,observations=[],gaps=[]) {
+  function attributeWithState(meeting,cues,observations=[],gaps=[],officeContext) {
+    // Treat malformed caption input as an interruption, not evidence, without
+    // aborting attribution for the rest of a live session.
+    const malformed=cue=>typeof cue?.text!=='string' || (cue.flags!=null && !Array.isArray(cue.flags));
+    if (meeting?.staffLabelsOnly===true && Array.isArray(cues) && cues.some(malformed)) {
+      cues=cues.map(cue=>malformed(cue) ? {...cue,text:'',rawText:'',flags:['interrupted'],rejected:true} : cue);
+    }
+    const listRanks=meeting?.staffLabelsOnly===true && Array.isArray(cues)
+      ? officeAnnouncements(cues,observations,Array.isArray(gaps)?gaps:[],officeContext) : null;
+    const out=sceneAttribution(meeting,cues,observations,gaps,listRanks);
+    // Apply rank labels after all scene-local decisions. These labels are
+    // never used as input to another speaker decision, including the next cue.
+    if (listRanks?.size) {
+      const ids=new Set(cues.map(idOf));
+      if (ids.size!==cues.length) return out;
+      for (const [cue,role] of listRanks) {
+        const id=idOf(cue);
+        if (!safeId(id) || out.result[id]?.name || out.result[id]?.role==='의사진행자' || councilPlateRole.test(out.result[id]?.role)) continue;
+        if (role) out.result[id]=captionSpeaker({role,confidence:'low'});
+        else delete out.result[id];
+      }
+    }
+    return out;
+  }
+  function sceneAttribution(meeting,cues,observations,gaps,listRanks) {
     const result={};
     if (!meeting||!Array.isArray(cues)||!speakerReview?.guesses) return {result,state:null};
     const ordered=orderedCues(cues),byId=new Map();
@@ -2491,7 +2637,7 @@
       let state=null;
       for (const [index,{rows,plates}] of scenes) {
         if (!rows.length) continue;
-        const scene=attributeWithState(meeting,rows,plates,gaps);
+        const scene=sceneAttribution(meeting,rows,plates,gaps,listRanks);
         Object.assign(result,scene.result);
         if (index===cuts.length) state=scene.state;
       }
@@ -2609,7 +2755,7 @@
     const turnBoundaries=(Array.isArray(observations)?observations:[])
       .filter(row=>(row?.boundary===true && row?.personalPlate!==true) || row?.interrupted===true)
       .map(row=>captureTime(row.capturedAt)).filter(Number.isFinite);
-    const state=meetingTurnModel(meeting,ordered,result,observations,safeGaps,visible,mayUsePriorStaff,ocrConflicts,turnBoundaries,personalIndex);
+    const state=meetingTurnModel(meeting,ordered,result,observations,safeGaps,visible,mayUsePriorStaff,ocrConflicts,turnBoundaries,personalIndex,listRanks);
     // Apply approved office spellings to unnamed suggestions only after all
     // identity decisions. Corrected labels never enter the roster or turn state.
     if (policy.officeCorrections) {

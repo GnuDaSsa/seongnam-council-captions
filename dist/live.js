@@ -657,13 +657,42 @@
     } catch (_) { if (currentSelection === selection && !personal) report('공유 자막 서버에 연결할 수 없습니다. 마지막으로 받은 자막을 표시합니다.'); }
     if (currentSelection === selection) pollTimer = setTimeout(() => poll(currentSelection), 3000);
   }
+  // Reading a staff list can involve one camera shot per person. Supply only
+  // recent words and timing to the list parser, never closed-shot identities.
+  function officeListContext(cues, since) {
+    const first=cues[0];
+    if (!first || first.capture!=='player') return;
+    const index=localCues.indexOf(first);
+    const recent=localCues.slice(Math.max(0,index-12),index).filter(cue=>
+      Date.parse(first.observedAt)-Date.parse(cue.observedAt)<=120000);
+    const notice=cue=>typeof cue.text==='string' && cue.text.includes('소개');
+    if (!recent.length || (!recent.some(notice) && !cues.some(notice))) return;
+    const before=recent.map(cue=>({
+      start:cue.start,end:cue.end,observedAt:cue.observedAt,capture:cue.capture,
+      text:cue.text,rawText:cue.rawText,flags:cue.flags,provisional:provisional(cue),
+      rejected:cue.rejected || cue.speakerConfirmed || cue.speaker?.confirmed || cue.source==='minutes_aligned' ||
+        !!window.CouncilLiveMinutes?.personalSpeaker?.(personalKey,cue)
+    }));
+    const start=Date.parse(before[0].observedAt);
+    const conflicts=[],memberConflicts=[];
+    for (const row of personalRecord.nameplates) {
+      if (row.sceneCut) continue;
+      const at=Date.parse(row.capturedAt);
+      if (!(at>=start && at<since)) continue;
+      if (row.interrupted) conflicts.push(at);
+      else if (row.matchedMembers?.length || (Array.isArray(row.roles) &&
+          row.roles.some(role=>/^(?:부?위원장|부?의장|위원|의원)$/u.test(String(role).trim())))) memberConflicts.push(at);
+    }
+    return {before,conflicts,memberConflicts};
+  }
   function updateLocalSpeakers(purpose = 'live', changedAt) {
     if (!personalRecord || !localCues.length || !window.CouncilLiveSpeaker?.attribute) return;
     const fillMissing = purpose === 'fill-missing';
     const restoreNameplates = purpose === 'restore-nameplates';
     if (restoreNameplates && !personalRecord.nameplates.length) return;
     const recorded = cue => cue.capture === 'player' || cue.capture === 'tab';
-    const canFill = cue => recorded(cue) && !provisional(cue) && !cue.speakerConfirmed && !hasSpeaker(cue);
+    const confirmed = cue => cue.speakerConfirmed || cue.speaker?.confirmed || cue.source==='minutes_aligned';
+    const canFill = cue => recorded(cue) && !provisional(cue) && !confirmed(cue) && !hasSpeaker(cue);
     if (fillMissing && !localCues.some(canFill)) return;
     const capture=mode || localCues.at(-1)?.capture;
     try {
@@ -684,7 +713,9 @@
       });
       const sourceCues = localCues.filter(cue=>editable(cue) && !provisional(cue) && (!fillMissing || recorded(cue)) &&
         (!restoreNameplates || cue.capture === 'player'));
-      const candidates = window.CouncilLiveSpeaker.attribute({...meeting,staffLabelsOnly:true}, sourceCues, observations, personalRecord.gaps);
+      const officeContext=previousCut ? officeListContext(sourceCues,since) || {} : {};
+      officeContext.confirmed=cue=>!!window.CouncilLiveMinutes?.personalSpeaker?.(personalKey,cue);
+      const candidates = window.CouncilLiveSpeaker.attribute({...meeting,staffLabelsOnly:true}, sourceCues, observations, personalRecord.gaps,officeContext);
       if (!candidates || typeof candidates !== 'object' || Array.isArray(candidates)) return;
       if (restoreNameplates) {
         const fromSplitNameplate = speaker => typeof speaker?.method === 'string' &&
@@ -734,14 +765,14 @@
         if (filled.some((cue,index)=>cue!==localCues[index])) localCues = filled;
       } else {
         localCues = localCues.map(cue=>{
-          if (cue.speakerConfirmed || !editable(cue)) return cue;
+          if (confirmed(cue) || !editable(cue)) return cue;
           const speaker=!provisional(cue) && Object.hasOwn(candidates,cue.id) ? candidates[cue.id] : undefined;
           return JSON.stringify(speaker)===JSON.stringify(cue.speaker) ? cue : {...cue,speaker};
         });
       }
     } catch (_) {
       // Personal transcription remains available if the optional local attribution cannot run.
-      if (purpose === 'live') localCues = localCues.map(cue => cue.speakerConfirmed ? cue : ({...cue, speaker:undefined}));
+      if (purpose === 'live') localCues = localCues.map(cue => confirmed(cue) ? cue : ({...cue, speaker:undefined}));
     }
   }
   function broadcastInWindow() {

@@ -147,6 +147,34 @@ for (const input of ['정직권을 상정합니다.', '행정사무처리상황 
   '산업진흥원소관이라는 표기', '원한 관계는 가결과 무관합니다.', '원한 가결이라는 발음']) {
   assert.equal(result(input),input);
 }
+// VOD 5548, 466–490s and 609–618s. Correct only the complete spoken
+// procedure. A proposal must remain a proposal and a question a question.
+for (const [heard,expected] of [
+  ['국장님께 지리하실 의원님 계시면 지리해 주시기 바랍니다.',
+    '국장님께 질의하실 의원님 계시면 질의해 주시기 바랍니다.'],
+  ['질의하실 위원님 계시면 지리해주시기 바랍니다.',
+    '질의하실 위원님 계시면 질의해주시기 바랍니다.'],
+  ['없으시면 2026년도 행정사무감사기획 변경의권을 배우에 드린 자료대로 원한 가결하고 자는데 다른 의견 있으십니까?',
+    '없으시면 2026년도 행정사무감사계획 변경의 건을 배부해 드린 자료대로 원안 가결하고자 하는데 다른 의견 있으십니까?'],
+  ['없으시면 2026년도 행정사무감사기획 변경의권은 원한 가결되어 숨을 선포합니다.',
+    '없으시면 2026년도 행정사무감사계획 변경의 건은 원안 가결되었음을 선포합니다.']
+]) {
+  const cue=Object.freeze({text:heard,rawText:heard});
+  assert.equal(result(heard),expected);
+  assert.equal(result(expected),expected);
+  assert.equal(format.initial(cue),expected);
+  assert.equal(cue.rawText,heard);
+}
+for (const untouched of [
+  '어디까지 지리해 주시기 바랍니다.', '질의하실 의원님 계시면 지역 지리에 대해 설명해 주시기 바랍니다.',
+  '‘질의하실 위원님 계시면 지리해 주시기 바랍니다.’라는 오타가 있습니다.',
+  '배우에 드린 자료대로 원한 관계를 설명합니다.', '원한 가결하고 자는데 다른 의견 있으십니까?',
+  '행정사무감사계획 변경의 건은 원안 가결되지 못했음을 선포합니다.',
+  '행정사무감사계획 변경의 건은 부결되어 숨을 선포합니다.',
+  '행정사무감사계획 변경의 건은 원안 가결되어 숨을 선포합니다. 발음에 유의하세요.',
+  '행정사무감사계획 변경의 건은 원안 가결되어 숨을 선포하지 않았습니다.'
+]) assert.equal(result(untouched),untouched);
+
 const agendaCue = {text:'자원순환과 소간 2026년도 제3의 추가경정예산안 및 2026년도 행정사무처리상황청치권을 일괄상정합니다.'};
 assert.equal(format.initial(agendaCue),
   '자원순환과 소관 2026년도 제3회 추가경정예산안 및 2026년도 행정사무처리상황 청취 건을 일괄상정합니다.');
