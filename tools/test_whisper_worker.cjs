@@ -271,3 +271,16 @@ test('several seconds of speech cannot seed later turns with a bare prompt word 
   assert.equal(h.decodes.length,4);
   assert.equal(h.messages.at(-1).text,'10억, 10억.');
 });
+
+test('a backtracked level break decodes the tail without preceding names or agenda phrases',async()=>{
+  const next='각 시장님들께서 조금씩 변경해서 운영해 오신 상황입니다.';
+  const h=harness({outputs:['김가나 의원입니다.',next,'자료를 제출해 주십시오.']});
+  await h.send({type:'init',quality:'shared-grade',hints:'예산결산특별위원회'});
+  const samples=new Float32Array(16000*11).fill(.045);
+  for (const n of [0,1,2]){
+    await h.send({type:'audio',samples,start:n*11,end:(n+1)*11,levelBreak:n===1,resetContext:n===2,catchUp:true});
+  }
+  assert.deepEqual([...h.decodes[1].options.decoder_input_ids],[9,10,11,12]);
+  assert.doesNotMatch(h.decodes[2].options.decoder_input_ids.join(' '),/김가나|시장님/);
+  assert.equal(h.decodes.length,3);
+});

@@ -135,7 +135,10 @@ async function recognizeSmall(data) {
   const {audio,voicedSeconds}=speech;
   const {processor}=transcriber;
   const previousTokens=prior ? contextTokens(prior).slice(-40) : [];
-  const prompt=[decoderPrefix.previous,...meetingTokens,...previousTokens,...decoderPrefix.transcribe];
+  // Do not let the previous text or meeting terms swamp the quieter
+  // side of an abrupt change in recorded level.
+  const prompt=data.levelBreak ? decoderPrefix.transcribe :
+    [decoderPrefix.previous,...meetingTokens,...previousTokens,...decoderPrefix.transcribe];
   const {input_features}=await processor(audio);
   function decode(beams,features=input_features,length=audio.length,decoderPrompt=prompt) {
     return decodeSpeech(features,decoderPrompt,Math.max(32,Math.min(160,Math.ceil(length/16000*8))),beams);

@@ -1285,6 +1285,22 @@
   // A detected nameplate alone is insufficient in either a solo or split view.
   function visualDialogue(meeting,ordered,result,indexed,gaps) {
     const span=policy.independentPlateMs || 10_000;
+    const recalledQuestion=/(?:질의를?|질문을?|지리를)\s*드린\s*(?:거고요|겁니다|것입니다|것이고요|거예요|거죠)(?:[,，.。!\s]+|$)/u;
+    const officeMention=new RegExp('(?:'+personalTitleWords+'|전문위원)(?:께서|이|은|가|님|의|[,，.\\s]|$)','u');
+    function asksForFollowup(text) {
+      // A misheard '지리' is not a question on its own. Require the same
+      // speaker to refer to their question and request a specific deliverable.
+      const first=/^(?:(?:네|예|아까|그래서|그러니까)[,.\s]+){0,2}(?:저도|제가|저는|본\s*(?:의원|위원)(?:이|은)?)\s+/u.exec(text);
+      if (!first) return false;
+      const body=text.slice(first[0].length);
+      if (officeMention.test(body) || /[?？]|님|위원장|의장|의원|위원(?:이|은|께서)|동료|선배|그분|께서|답변|대답|인용|대독|저희|질의하신|말씀하신/u.test(body) ||
+          /(?:회의|의사|질문|질의)(?:을|를)?\s*진행|(?:제가|직접)[^.!?。！？]{0,16}(?:운영|담당|보고|설명|제출|맡고)|[.。!！]\s*(?:네|예)[,，.\s]/u.test(body)) return false;
+      const recalled=recalledQuestion.exec(body);
+      if (!recalled || recalled.index>44 || /[.!?。！？]/u.test(body.slice(0,recalled.index))) return false;
+      const rest=body.slice(recalled.index+recalled[0].length);
+      const detail=/(?:어떠한|어떤|어떻게|얼마|언제|어디|몇)[^.!?。！？]{3,56}(?:는지|인지)|(?:연도별|부서별|사업별|계약|사업비|예산|정산|집행|운영|지원|지급|추진)[^.!?。！？]{0,26}(?:내역|근거|현황|실적|목록|결과|자료)/u.exec(rest);
+      return !!detail && /(?:제출|(?:추후|별도|정리|서면|나중|향후)[^.!?。！？]{0,30}보고)(?:을|를)?\s*(?:부탁\s*(?:드립니다|드리겠습니다|합니다)|해\s*주(?:세요|십시오|시기\s*바랍니다))[.!。！]?$/u.test(rest.slice(detail.index+detail[0].length));
+    }
     const adjacentView=(a,b)=>a && b && a.name===b.name && a.role===b.role &&
       adjacent(a.cue,b.cue,gaps,policy.handoffSeconds) &&
       !crossesVisualBoundary(indexed.interruptions,a.at,b.end);
@@ -1294,8 +1310,14 @@
     };
     const views=ordered.map(({id,cue})=>{
       const text=textOf(cue),covered=indexed.forCue(cue);
-      if (!covered || cue.capture==='tab' || cue.speakerConfirmed || cue.source==='minutes_aligned' ||
-          !registeredStaffText(cue) || gapTouches(cue,cue,gaps) || personalQuoted.test(text) ||
+      if (!covered || cue.capture==='tab' || cue.speakerConfirmed || cue.source==='minutes_aligned') return null;
+      const recalled=recalledQuestion.test(text);
+      // A short "제가 질의를 드린..." can also trigger the generic split
+      // question scorer. A recollection needs the full follow-up test below.
+      if (recalled && result[id]?.method?.startsWith('분할 화면 명패')) delete result[id];
+      const followup=recalled && asksForFollowup(text),raw=clean(cue.rawText);
+      const spellingOnly=followup && raw!==text && raw.replace(/지리를(?=\s*드린)/u,'질의를')===text;
+      if (!registeredStaffText(spellingOnly ? {...cue,text:raw} : cue) || gapTouches(cue,cue,gaps) || personalQuoted.test(text) ||
           visualMixed.test(text) || TRANSFER.test(text) || TURN_CHAIR_RE.test(text) || notBusinessSpeaker.test(text) ||
           crossesVisualBoundary(indexed.interruptions,covered.at,covered.end)) return null;
       const {at,end}=covered;
@@ -1310,7 +1332,7 @@
             nearby.some(row=>!row.verifiedSolo || row.split || row.roles.length || row.members.length!==1 || row.members[0]!==name) ||
             crossesVisualBoundary(indexed.interruptions,nearby[0].time,end)) return null;
       }
-      return {id,cue,text,at,end,name,role};
+      return {id,cue,text,at,end,name,role,followup};
     });
     for (const [i,row] of views.entries()) {
       if (!row) continue;
@@ -1322,6 +1344,13 @@
             !/저희|(?:예|네)[,，.\s]+(?:맞습니다|그렇습니다)|답변|보고|준비하고|검토하고|추진하고/u.test(text) &&
             !text.match(TURN_ANSWER_RE)) {
           assignMember(row,followsComparison?[prior.id,id]:[id],'지속된 단독 명패와 위원회 심사·예산 질의 문맥 일치 (추정)');
+        }
+        continue;
+      }
+      if (row.followup) {
+        const seen=indexed.forCue(row.cue).plates;
+        if (seen.length>=2 && seen.at(-1).time-seen[0].time>=span && seen.at(-1).time>=row.end-6500) {
+          assignMember(row,[id],'지속된 분할 화면 명패와 본인 질의에 이은 구체적 자료 제출·보고 요청 일치 (추정)');
         }
         continue;
       }

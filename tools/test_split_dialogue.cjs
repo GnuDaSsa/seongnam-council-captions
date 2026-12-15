@@ -127,3 +127,46 @@ test('an early camera cut permits only a corroborated budget response rank, neve
   assert.equal(read([question,{...reply,speakerConfirmed:true}],shot).a,undefined);
   assert.equal(read([question,{...reply,flags:['overlap']}],shot).a,undefined);
 });
+
+test('the questioner can request a detailed follow-up report without a question mark, without naming the preceding speaker',()=>{
+  const observed=[0.2,5.4,10.6,15.8,21,26.2,31.4,36.6].map((t,i)=>
+    plate(t,'민나래',i===6?['소통관']:['부위원장','소통관']));
+  const before=cue('before',10,21.3,'행사 방식은 담당자들이 해마다 다르게 운영해 오셨습니다.');
+  const prior='저도 그 점 때문에 지리를 드린 거고요.';
+  const request='해마다 어떤 방식으로 상담 행사를 열었는지 따로 정리해서 보고 부탁드리겠습니다.';
+  const sample=text=>({...cue('follow',21.3,37.3,text),flags:['name']});
+  const raw=sample(prior+' '+request);
+  const corrected=sample(raw.text.replace('지리를','질의를'));
+  const gap=[{start:clock(10),end:clock(21.3),reason:'recognition'}];
+  for(const input of [raw,corrected,{...corrected,rawText:raw.text},
+    sample('제가 앞서 질의를 드린 겁니다. 연도별 사업비 집행 내역을 자료로 제출해 주십시오.')]) {
+    const out=read([before,input],observed);
+    assert.deepEqual([out.follow?.name,out.follow?.confidence,out.follow?.role],['민나래','low','의원']);
+    assert.deepEqual(out.follow?.evidence,['follow']);
+    assert.equal(out.before,undefined);
+    assert.equal(read([input],observed,gap).follow?.name,'민나래');
+  }
+  for(const text of [
+    prior,request,'저도 그렇게 알고 있습니다. '+request,prior+' 보고 부탁드리겠습니다.',
+    '저도 지리를 잘 압니다. '+request, '제가 행사 자료를 드린 거고요. '+request,
+    '저도 동료가 질의를 드린 거고요. '+request,prior+' 다음 질문을 진행하겠습니다. '+request,
+    prior+' 제가 업무를 담당하고 있습니다. '+request,prior+' 소통관께서 설명하셨습니다. '+request,
+    '아까 동료 위원이 질의를 드린 거고요. '+request, '저도 다른 의원이 질의를 드린 거고요. '+request,
+    '“저도 그 점 때문에 질의를 드린 거고요.” '+request,prior+' 위원장께서 '+request,
+    prior+' 소통관님 답변하세요. '+request,prior+' 저희가 직접 운영했습니다. '+request,
+    prior+' 제가 답변을 드리겠습니다. '+request,prior+' 회의를 진행하겠습니다. '+request,
+    prior+' '+request+' 네, 검토하겠습니다.',prior+' '+request+'라고 말씀하셨습니다.',
+    prior+' -예, 알겠습니다. -그럼 '+request,prior+' 질의하실 위원님 계십니까? '+request
+  ]) assert.ok(!read([sample(text)],observed).follow?.name,text);
+  const noBadge=observed.map(r=>({...r,roles:['소통관']}));
+  assert.ok(!read([sample('제가 질의를 드린 거고요.')],noBadge).follow?.name);
+  assert.equal(read([raw],noBadge).follow?.name,'민나래');
+  for(const change of [{roles:['국장']},{roles:['부위원장','소통관','과장']},{roles:['위원장','소통관']},
+    {visibleMembers:meeting.members},{visibleMembers:['남가람']},{interrupted:true},{split:false}]) {
+    const shifted=observed.map((r,i)=>i===6?{...r,...change}:r);
+    assert.ok(!read([raw],shifted).follow?.name);
+  }
+  assert.equal(read([raw],[...observed,cut(26)]).follow,undefined);
+  assert.ok(!read([raw],observed.slice(-2)).follow?.name);
+  assert.ok(!read([{...raw,text:raw.text.replace('행사','행사와 사업')}],observed).follow?.name);
+});

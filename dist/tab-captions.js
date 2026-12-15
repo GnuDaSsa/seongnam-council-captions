@@ -324,6 +324,53 @@
           workerFailed('음성 인식 모듈 오류: '+error.message);
         }
       }
+      // When a long window hits the time limit, a brief pause between
+      // sustained levels can be a better place to split than mid-word.
+      // This only segments audio. It does not identify a speaker.
+      function levelBreak(samples,rate) {
+        const frame=Math.round(rate/50), levels=[];
+        if (!(frame>0)) return 0;
+        for(let i=0;i+frame<=samples.length;i+=frame) {
+          let sum=0;
+          for(let j=i;j<i+frame;j++) sum+=samples[j]*samples[j];
+          levels.push(sum/frame);
+        }
+        const floor=(220/32768)**2;
+        function typical(start,end) {
+          const active=levels.slice(start,end).filter(x=>x>=floor);
+          if(active.length<(end-start)*.42) return 0;
+          active.sort((a,b)=>a-b);
+          return active[Math.floor(active.length*.72)];
+        }
+        let gap=0,best=0;
+        for(let i=0;i+120<=levels.length;i++) {
+          if (levels[i]<floor) {gap++;continue;}
+          if(gap>=6 && gap<=50 && i-gap>=Math.max(120,levels.length*.60)) {
+            const end=i-gap;
+            const a=typical(end-50,end),b=typical(i,i+50);
+            const c=typical(end-120,end),d=typical(i,i+120);
+            // Reject a transient peak, a brief aside and competing boundaries.
+            if (a && b && c && d && Math.max(Math.min(a/b,c/d),Math.min(b/a,d/c))>=2.2**2) {
+              if (best) return 0;
+              best=Math.round((i-gap/2)*frame);
+            }
+          }
+          gap=0;
+        }
+        return best;
+      }
+      function meter(input,rate) {
+        // Use the publisher's quiet-window threshold and prefer breaks in speech.
+        for (const sample of input) {
+          meterEnergy+=sample*sample;
+          if (++meterSamples>=rate/10) {
+            const quiet=meterEnergy/meterSamples<(220/32768)**2;
+            quietSamples=quiet ? quietSamples+meterSamples : 0;
+            voiceSeen ||= !quiet;
+            meterSamples=meterEnergy=0;
+          }
+        }
+      }
       function receiveAudio(input,rate) {
         if (personalLive) {
           const now=Date.now();
@@ -346,18 +393,9 @@
         // The callback receives a completed input block; anchor its first sample, then use the sample clock.
         if (firstFrameWallTime === null) firstFrameWallTime = Date.now() - (position + input.length / rate) * 1000;
         blocks.push(new Float32Array(input)); length += input.length;
-        let containsVoice=false, cut=false;
+        let containsVoice=false, cut=false, hardLimit=false;
         if (personalLive) {
-          // Use the publisher's quiet-window threshold and prefer breaks in speech.
-          for (const sample of input) {
-            meterEnergy+=sample*sample;
-            if (++meterSamples>=rate/10) {
-              const quiet=meterEnergy/meterSamples<(220/32768)**2;
-              quietSamples=quiet ? quietSamples+meterSamples : 0;
-              voiceSeen ||= !quiet;
-              meterSamples=meterEnergy=0;
-            }
-          }
+          meter(input,rate);
           // Whisper pads even short inputs to 30 s. Start at the first natural
           // break, then avoid many short jobs while the decoder is occupied.
           const idle=s.ready && !s.busy && !s.pending.length;
@@ -372,12 +410,20 @@
           const atCut=cut && length>=rate*3.5 && s.pending.length<2;
           if (cut && !atCut) clearPrior=true;
           if (!atBreak && !atCut && length<rate*(opening ? 10 : 16)) return;
+          hardLimit=!cut && !atBreak && !opening && length>=16*rate && s.pending.length<2;
           containsVoice=voiceSeen;
           quietSamples=meterSamples=meterEnergy=0; voiceSeen=false;
         } else if (length < Math.round(rate*8)) return;
-        const joined = new Float32Array(length); let off=0;
+        let joined = new Float32Array(length), off=0;
         for (const b of blocks) { joined.set(b,off); off += b.length; }
         blocks=[]; length=0;
+        const splitAt=hardLimit && levelBreak(joined,rate);
+        if (splitAt) {
+          const rest=joined.subarray(splitAt);
+          blocks=[rest]; length=rest.length;
+          meter(rest,rate);
+          joined=joined.subarray(0,splitAt);
+        }
         const output = new Float32Array(Math.floor(joined.length * 16000 / rate));
         let energy=0;
         for (let i=0; i<output.length; i++) {
@@ -388,7 +434,7 @@
         const start = mediaTimeline ? mediaStart : personalLive ? livePosition(chunkWallStart) : position;
         const end = mediaTimeline ? video.currentTime : start + joined.length/rate;
         const observedAt=chunkWallStart;
-        chunkWallStart=null;
+        chunkWallStart=splitAt ? observedAt+joined.length/rate*1000 : null;
         mediaStart = null; position = mediaTimeline ? position+joined.length/rate : end;
         if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
         if (!containsVoice && Math.sqrt(energy/output.length) < (personalLive ? 0.004 : 0.003)) {
@@ -403,10 +449,11 @@
         const mediaPass=mediaTimeline ? getMediaPass?.() : undefined;
         const chunk={samples:output, start, end,...(personalLive ? {observedAt} : {}),
           ...(clearPrior ? {resetContext:true} : {}),
+          ...(splitAt ? {levelBreak:true} : {}),
           ...(mediaPass == null ? {} : {mediaPass}),
           ...(contiguousSilence ? {silenceStart} : {})};
         silenceStart=silenceEnd=null;
-        clearPrior=cut;
+        clearPrior=cut || !!splitAt;
         if (s.ready && !s.busy) dispatch(chunk);
         else if (personalLive) queueLiveChunk(chunk);
         else {

@@ -182,6 +182,47 @@ async function checkTurnClock() {
  window.CouncilTabCapture.stop();
 }
 
+async function checkLevelBoundary() {
+ for (const pattern of ['change','same','peak','ambiguous']) {
+  const gaps=[];
+  const model=await startPersonal(true,{onGap:gap=>gaps.push(gap)});
+  model.onmessage(smallReady);
+  const stamp=now;
+  pcm(voice,10);
+  const first=model.messages.at(-1);
+  model.onmessage({data:{type:'result',text:'첫 발언',start:first.start,end:first.end}});
+  const feed=(ms,level)=>{
+   for(let t=0;t<ms;t+=20) {
+    now+=20;
+    const part=new Float32Array(20).fill(level);
+    processor.onaudioprocess({inputBuffer:{getChannelData:()=>part}});
+   }
+  };
+  feed(11000,.022);feed(200,0);
+  feed(200,pattern==='same'?.022:.095);
+  feed(200,pattern==='ambiguous'?0:pattern==='change'?.095:.022);
+  feed(4400,pattern==='change'||pattern==='ambiguous'?.095:.022);
+  const chunk=model.messages.at(-1);
+  if(pattern==='change') {
+   assert.ok(Math.abs(chunk.end-21.1)<.001);
+   assert.equal(chunk.samples.length,11100*16);
+   assert.equal(chunk.observedAt,stamp+10000);
+   assert.equal(chunk.levelBreak,true);
+   model.onmessage({data:{type:'result',text:'직전 답변',start:chunk.start,end:chunk.end}});
+   feed(1100,.095);feed(1200,0);
+   const after=model.messages.at(-1);
+   assert.equal(after.resetContext,true);
+   assert.equal(after.start,chunk.end);
+   assert.equal(after.observedAt,stamp+21100);
+   assert.equal(after.samples[0],0);
+   assert.ok(after.samples[3200]>.09);
+   assert.equal(after.samples.length,Math.round((after.end-after.start)*16000));
+   assert.equal(gaps.length,0);
+  } else assert.equal(chunk.end,26,pattern);
+  window.CouncilTabCapture.stop();
+ }
+}
+
 async function checkUnexpectedModel() {
  const ended=[];
  const model=await startPersonal(false,{onEnd:reason=>ended.push(reason)});
@@ -201,6 +242,7 @@ async function checkUnexpectedModel() {
  await checkPauseLatency();
  await checkCameraCut();
  await checkTurnClock();
+ await checkLevelBoundary();
  await checkUnexpectedModel();
  console.log('PASS: personal live captions use Small for player and tab audio, preserve the first speech, and report gaps without downgrading');
 })().catch(e=>{console.error(e);process.exitCode=1});
