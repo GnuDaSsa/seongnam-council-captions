@@ -118,3 +118,49 @@ test('a factual report, isolated amounts, another member, gaps, changed titles, 
   const mixed=cue('mixed',25,35,'얼마입니까? 네, 이렇게 편성했습니다.');
   assert.ok(!read([...review,mixed],panel).mixed?.name);
 });
+
+const opening=cue('open',0,5,'네, 관장님 안녕하세요. 처음 보는 예산이 있어서 궁금해서 확인하겠습니다.');
+const brief=cue('brief',5,21,'네.');
+const explanation=cue('purpose',21,37,'주민 시설을 개선하는 사업입니다. 기존엔 일부 주민만 사용할 수 있지 않았습니까. 그런데 다른 연령층이라든지');
+const delivery=cue('plan',37,53,'이런 분들도 함께 이용할 수 있도록 계획을 세워서 내년에 시행하려고 하는 겁니다.');
+const turns=[opening,brief,explanation,delivery];
+const viewsLong=Array.from({length:11},(_,i)=>plate(.15+i*5.2));
+
+test('a direct inquiry addressed to the other officer identifies the member from the first complete pair',()=>{
+  for(const text of [opening.text,'과장님, 이 사업의 산출 근거가 궁금해 여쭤보겠습니다.',
+    '예, 과장님. 지원 기준과 관련해서 한 가지 질문드리겠습니다.']) {
+    const out=read([cue('open',0,5,text)],viewsLong.slice(0,1));
+    assert.equal(out.open?.name,'남가람',text);
+    assert.equal(out.open?.basis,'split-plate-question');
+  }
+  const out=read(turns,viewsLong);
+  assert.equal(out.open?.name,'남가람');
+  assert.ok(!out.brief);
+  for(const id of ['purpose','plan']) {
+    assert.equal(out[id]?.role,'과장',id);
+    assert.ok(!out[id].name);
+    assert.equal(out[id].basis,'discussion-answer');
+  }
+  const punctuated=cue('purpose',21,37,explanation.text.replace('않았습니까.','않았습니까?'));
+  const changed=read([opening,brief,punctuated,delivery],viewsLong);
+  for (const id of ['purpose','plan']) assert.equal(changed[id]?.role,'과장');
+});
+
+test('a greeting, vague undertaking, second officer or a reply alone cannot establish this exchange',()=>{
+  for(const text of ['네, 과장님 안녕하세요.', '과장님, 해당 사업은 저희가 확인하겠습니다.',
+    '의원님, 예산에 대해 확인하겠습니다.', '과장님이 예산을 확인하겠다고 하셨습니다.',
+    '궁금한 예산이 있는데 확인하겠습니다.', '국장님, 예산이 궁금해서 확인하겠습니다.']) {
+    assert.ok(!read([cue('open',0,5,text)],[viewsLong[0]]).open?.name,text);
+  }
+  for (const obs of [[],[plate(.1,'남가람',[])],[plate(.1,'남가람',['국장','과장'])],
+    [plate(.1,'남가람',['위원장'])],[plate(.1),plate(2,'민나래')],[plate(.1),cut(3)]]) {
+    assert.ok(!read([opening],obs).open?.name);
+  }
+  for (const obs of [[...viewsLong,cut(21)],[...viewsLong,plate(24,'민나래')],viewsLong.slice(0,1)]) {
+    const out=read(turns,obs);
+    assert.ok(!out.purpose?.name && !out.plan?.name);
+    assert.notEqual(out.purpose?.basis,'discussion-answer');
+  }
+  const changed=cue('plan',37,53,'사업의 근거가 무엇입니까? 네, 검토하겠습니다.');
+  assert.ok(!read([...turns.slice(0,3),changed],viewsLong).plan?.name);
+});

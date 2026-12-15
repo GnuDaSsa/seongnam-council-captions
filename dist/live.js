@@ -774,7 +774,7 @@
           }
         }
       }
-      // The frame monitor can report a cut one probe (250 ms) after
+      // Earlier players could report a cut up to 250 ms after
       // speech starts. Keep the boundary, never pass the old name or plate.
       let openingAtCut;
       if (previousCut && !priorFloor.size) {
@@ -968,7 +968,23 @@
       plateState.hidden = !message;
     }
   }
+  // The player status reflects the visible desks only. It never becomes a
+  // caption, a minutes entry or evidence for a different audio timestamp.
+  function showDeskNames(names=[],roles=[],captured=0) {
+    const status=el('live-status');
+    const prefix='영상 재생 중';
+    if (!status || !(status.textContent===prefix || status.textContent?.startsWith(prefix+' · 명패 '))) return;
+    const elapsed=Date.now()-captured;
+    const rank=role=>window.CouncilLiveSpeaker?.captionSpeaker?.({role,name:''})?.role || role;
+    const titles=[...new Set(roles.map(rank).filter(r=>/^(?:과장|국장|팀장|부장|실장|본부장|소장|단장|원장|센터장|담당관|위원장|부위원장|의장|부의장|전문위원|대표이사|소통관|감사관|공보관|주무관)$/u.test(r)))];
+    const labels=elapsed>=-1000 && elapsed<2500 && names.length<=1
+      ? [...names.map(name=>name+' 의원'),...titles.slice(0,2)] : [];
+    const next=labels.length ? prefix+' · 명패 '+labels.join(' / ') : prefix;
+    if (status.textContent!==next) status.textContent=next;
+    status.title=labels.length ? '현재 화면의 명패입니다. 실제 발언자는 발언별로 구분합니다. 판독 '+Math.max(0,elapsed)+'ms' : '';
+  }
   function stopNameplates() {
+    showDeskNames();
     const lease = nameplateLease;
     nameplateLease = null;
     delete captions.dataset.cameraPending;
@@ -1017,6 +1033,7 @@
         const capturedAt = new Date(display.captured).toISOString();
         if (observations.at(-1)?.capturedAt >= capturedAt) return;
         if (row.sceneCut===true) {
+          showDeskNames();
           lease.changedAt=display.captured;
           captions.dataset.cameraPending='true';
           showPlateState('화면 전환 · 새 발언의 자막을 기다리고 있습니다.');
@@ -1024,6 +1041,7 @@
           recordNameplate(observations,{capturedAt,matchedMembers:[],roles:[],split:false,usable:false,interrupted:true,sceneCut:true});
           return;
         }
+        showDeskNames(matchedMembers,roles,display.captured);
         const observation = {capturedAt,matchedMembers,roles,split:row.split===true,usable:row.usable===true};
         // A split view can corroborate the ongoing exchange when both
         // signs are cropped. It is never a member match. Retain a following

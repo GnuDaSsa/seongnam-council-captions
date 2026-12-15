@@ -226,7 +226,7 @@ test('a camera cut interrupts slow OCR immediately and drops the in-flight old n
   const video={currentTime:0,readyState:4,videoWidth:640,videoHeight:360};
   const pixels=(width,height)=>{
     const data=new Uint8ClampedArray(4*width*height);
-    if(width===80) for(let x=0;x<data.length;x+=4) data.fill((x/4%8<4)!==!!angle?45:214,x,x+4);
+    if(width===80) for(let x=0;x<data.length;x+=4) data.fill((x/4%8<4)!==!!(angle%2)?45:214,x,x+4);
     return {data};
   };
   const canvas=()=>({getContext(){return {fillRect(){},drawImage(){},translate(){},rotate(){},putImageData(){},
@@ -237,7 +237,7 @@ test('a camera cut interrupts slow OCR immediately and drops the in-flight old n
     Tesseract:{OEM:{},PSM:{},createWorker:async()=>({
       setParameters:async()=>{},terminate:async()=>{stopped++;},
       recognize(){if(!calls++) return new Promise(resolve=>{resolveOld=resolve});
-        return Promise.resolve({data:reading('안극수')});}
+        return Promise.resolve({data:reading(angle===2 ? '' : '안극수')});}
     })}};
   const flush=()=>new Promise(done=>setImmediate(done));
   const runNext=async()=>{
@@ -250,18 +250,20 @@ test('a camera cut interrupts slow OCR immediately and drops the in-flight old n
   await flush(); await runNext();
   assert.equal(calls,1);
   angle=1; await runNext();
-  assert.equal(tick,250);
+  assert.ok(tick<=100,'camera switch should be detected in at most 100 ms');
   assert.equal(rows.length,1);
   assert.equal(rows[0].sceneCut,true);
-  assert.equal(rows[0].mediaTime,.25);
+  assert.equal(rows[0].mediaTime,tick/1000);
   resolveOld({data:reading('이군수')}); await flush(); await runNext();
+  if (rows.length===1) await runNext();
   assert.equal(rows.length,2);
   assert.deepEqual([...rows[1].matchedMembers],['안극수']);
   assert.ok(tick<500,'sample the new camera before the usual OCR delay');
+  assert.ok(rows[1].capturedAt>rows[0].capturedAt,'the UI will reject a result stamped at the cut');
   window.document.hidden=true;
   let decoded=11;
   video.getVideoPlaybackQuality=()=>({totalVideoFrames:decoded,droppedVideoFrames:1});
-  for(let i=0;i<60 && tick<12000 && rows.length===2;i++){
+  for(let i=0;i<130 && tick<12000 && rows.length===2;i++){
     decoded++;
     await runNext();
   }
@@ -269,6 +271,15 @@ test('a camera cut interrupts slow OCR immediately and drops the in-flight old n
   const count=calls,deadline=tick+6000;
   while(tick<deadline) await runNext();
   assert.equal(calls,count,'a frozen picture is not a second independent reading');
+  window.document.hidden=false;
+  angle=2;
+  for(let i=0;i<12 && rows.length<6;i++)await runNext();
+  assert.equal(rows[3]?.sceneCut,true);
+  assert.equal(rows.length,6,'retry an unreadable transition frame once');
+  assert.ok(Date.parse(rows[5].capturedAt)-Date.parse(rows[3].capturedAt)<500);
+  const until=tick+1200;
+  while(tick<until)await runNext();
+  assert.equal(rows.length,6,'no continuous rapid OCR on an empty scene');
   stop(); await flush();
   assert.equal(stopped,1);
   assert.equal(timers.size,0);

@@ -1417,12 +1417,16 @@
       /(?:대비|보다|전년|지난해|작년)[^.!?。！？]{0,30}(?:증가|감소|증액|감액|차이|늘|줄|높|낮|많|적)/u.test(words) ||
       (measuredValue.test(words) && /(?:맞|되|인가|입니까|이죠|이었)[^.!?。！？]{0,12}[?？]$/u.test(words));
   }
+  const projectPurpose=/(?:하는|위한|지원|개선|추진|목적의)(?:사업|계획|내용)(?:입니다|으로|이고|인데)/u;
+  function explanatoryAside(words) {
+    return projectPurpose.test(words) && /^[^?？]+(?:지않(?:았)?습니까|잖아요)[?？](?!네|예|아니|맞습니다)[^?？]{5,}$/u.test(words);
+  }
   function ambiguousSplitSpeech(text) {
     // A survey question recounted by the speaker and a short "-잖아요"
     // rejoinder are not independent proof that the member has the floor.
     return (!/[?？]/u.test(text) && /잖아요[.。!！]?$/u.test(text)) || amountReply.test(text.replace(/\s/g,'')) ||
       /(?:여쭤|물어)\s*(?:봤|보았)|물었습니다|[?？].{0,50}(?:\.{3}|…)\s*(?:제가|저는|저희)|^(?:(?:네|예)[,，.。\s]+)?(?:맞습니다|그렇습니다|아닙니다)[,，.。!\s].*[?？]/u.test(text) ||
-      personalOtherIntro.test(text);
+      personalOtherIntro.test(text) || explanatoryAside(text.replace(/\s/g,''));
   }
   // Corroborate individual questions only. A late OCR result may cover the
   // preceding question in this shot, but must never open a general turn.
@@ -2943,13 +2947,62 @@
           measureSubject.test(lead.words) && lead.amounts.some(amount=>amounts.includes(amount))) apply(lead,[lead.id,prev.id,id]);
     }
   }
-  function exchangePanel(meeting,seen) {
+  function exchangePanel(meeting,seen,allowSingle=false) {
     const name=seen[0]?.members[0],ranks=seen[0]?.roles.map(captionRank).sort()||[];
-    if (seen.length<2 || !name || !uniqueMember(meeting,name) || !ranks.length || ranks.length>2 ||
-        ranks.some(r=>!r) || seen.at(-1).time-seen[0].time<4200 ||
+    if (!name || !uniqueMember(meeting,name) || !ranks.length || ranks.length>2 ||
+        ranks.some(r=>!r) || (!allowSingle && seen.at(-1).time-seen[0].time<4200) ||
         seen.some((p,i)=>!p.split || p.conflictingMatch || p.members.length!==1 || p.members[0]!==name ||
           p.roles.map(captionRank).sort().join()!==ranks.join() || (i && p.time-seen[i-1].time>7200))) return null;
     return {name,ranks};
+  }
+  // Directly addressing the officer and announcing an inquiry supplies the
+  // second source of evidence. A greeting or a visible pair alone does not.
+  function openingExchange(meeting,ordered,plates,gaps,result,eligible,boundaries) {
+    let exchange=null;
+    for (const {id,cue} of ordered) {
+      const prior=exchange;
+      exchange=null;
+      const text=textOf(cue);
+      if ((!prior && !text.includes('님')) || !eligible(cue) || !registeredStaffText(cue) ||
+          !cleanPersonalMemberCue(cue) || TURN_CHAIR_RE.test(text) || visualMixed.test(text) ||
+          personalOtherIntro.test(text) || gapTouches(cue,cue,gaps) || meeting.members.some(name=>text.includes(name))) continue;
+      const at=captureTime(cue.observedAt),end=at+1000*(number(cue,'end')-number(cue,'start'));
+      if (!(end>at) || boundaries.some(t=>t>at && t<end)) continue;
+      const words=text.replace(/\s/g,''),known=result[id];
+      const direct=personalAddress.exec(officeSpeech(text).replace(/님[.。]/u,'님,'));
+      if (direct && !/(?:위원|의원|위원장|의장)님|저희|답변|보고드|대신|인용|말씀하신|[?？](?:예|네)/u.test(words) &&
+          !direct[2].includes('님') && (businessIssue.test(words) || measureSubject.test(words)) &&
+          /(?:궁금|의문)[^.!?。！？]{0,28}(?:확인|여쭤|여쭙|묻)|(?:질문|질의|문의)(?:을|를)?드리겠|여쭤보겠/u.test(words)) {
+        const seen=coveredPersonalPlates(plates,at,end),pair=exchangePanel(meeting,seen,true);
+        if (!pair || pair.ranks.length!==1 || seen[0].time-at>6500 || known?.name && known.name!==pair.name) continue;
+        const rank=pair.ranks[0],called=captionRank(direct[1]);
+        // One extra final consonant in a short spoken title is common in ASR.
+        // Never use this tolerance to infer a person's name or to rewrite text.
+        const extra=called.length===2 && rank.length===2 && called.normalize('NFD').replace(/[\u11a8-\u11c2]/u,'')===rank.normalize('NFD');
+        if (called!==rank && !extra) continue;
+        if (!known || known.role==='질의자') result[id]={name:pair.name,role:'의원',confidence:'low',basis:'split-plate-question',
+          method:'직책 호칭·질의 의사와 분할 화면 의원 명패 대조 (추정)',evidence:[id]};
+        if (result[id]?.name===pair.name) exchange={id,cue,end,rank,name:pair.name};
+        continue;
+      }
+      if (!prior || !adjacent(prior.cue,cue,gaps,2,0.1) || boundaries.some(t=>t>=prior.end && t<=at)) continue;
+      const seen=coveredPersonalPlates(plates,Math.min(at,prior.end),end);
+      const pair=exchangePanel(meeting,seen,true);
+      if (seen.length && (!pair || pair.name!==prior.name || pair.ranks.length!==1 || pair.ranks[0]!==prior.rank)) continue;
+      if (!prior.ack && !prior.reply && /^(?:네|예)[.。!！]?$/u.test(words)) {
+        exchange={...prior,cue,end,ack:true};
+        continue;
+      }
+      if (!pair || !seen.some(p=>p.time>=at) || (/[?？]/u.test(words) && !explanatoryAside(words)) ||
+          /님|질의|여쭤|부탁|제가보기|의견|말씀드리/u.test(words) ||
+          known?.name || (known && !['답변자','집행부(답변)',prior.rank].includes(known.role))) continue;
+      const purpose=projectPurpose.test(words);
+      const implementation=/(?:계획|수립|추진|시행|정비|운영|설치|개선)[^.!?。！？]{0,55}(?:하려고|하고자|할예정|할계획|하도록|하겠습니다|중입니다)/u.test(words);
+      if (prior.reply ? !implementation : !(purpose || splitResponse.test(text))) continue;
+      result[id]={name:'',role:prior.rank,roleOnly:true,confidence:'low',basis:'discussion-answer',
+        method:'질의 개시 직후 사업 목적·집행 설명과 동일 직책 명패 대조 (추정)',evidence:[prior.id,id]};
+      if (!prior.reply && purpose) exchange={...prior,cue,end,reply:true};
+    }
   }
   // A review can be divided into the figures, the speaker's own analysis,
   // and the conclusion. Require all three kinds of evidence, not just figures.
@@ -3207,8 +3260,11 @@
       }
     }
     discussionTurns(meeting,ordered,observations,gaps,result,eligible,[...cuts,...stops]);
-    if (observations.length) reviewExchange(meeting,ordered,plates??personalPlateIndex(observations)?.plates??[],
-      gaps,result,eligible,cuts,stops);
+    if (observations.length) {
+      plates??=personalPlateIndex(observations)?.plates??[];
+      openingExchange(meeting,ordered,plates,gaps,result,eligible,[...cuts,...stops]);
+      reviewExchange(meeting,ordered,plates,gaps,result,eligible,cuts,stops);
+    }
   }
 
   function attribute(meeting,cues,observations=[],gaps=[],officeContext) {

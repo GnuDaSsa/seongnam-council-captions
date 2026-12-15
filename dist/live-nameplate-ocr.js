@@ -534,7 +534,7 @@
   // A camera can change while OCR is still reading the previous desk.
   // Compare the two halves independently, so a switch on one side of a
   // split screen is visible even if the other side stays still.
-  const PROBE_WIDTH=80, PROBE_HEIGHT=44, PROBE_MS=250;
+  const PROBE_WIDTH=80, PROBE_HEIGHT=44, PROBE_MS=100;
   function sceneChanged(before,after) {
     if (before?.length!==PROBE_WIDTH*PROBE_HEIGHT*4 || after?.length!==before.length) return false;
     let moderate=0;
@@ -584,6 +584,7 @@
     probe.width=PROBE_WIDTH; probe.height=PROBE_HEIGHT;
     const preview=probe.getContext('2d',{willReadFrequently:true});
     let probeTimer, previousFrame, previousTime, lastDecoded, scene=0, reading=false;
+    let lastSampledScene=-1, cutAt=-1;
     const available=()=>!root.document.hidden || typeof video.getVideoPlaybackQuality==='function';
     function decodedCount() {
       try {
@@ -613,9 +614,10 @@
             ++scene;
             // Interrupt carry-over immediately. Never wait for recognition to finish.
             lastVideoTime=undefined;
-            onObservation({capturedAt:new Date(Date.now()).toISOString(),mediaTime,
+            cutAt=Date.now();
+            onObservation({capturedAt:new Date(cutAt).toISOString(),mediaTime,
               sceneCut:true,interrupted:true,usable:false,matchedMembers:[],roles:[],split:false});
-            next(100);
+            next(0);
           }
         }
       } catch (error) {
@@ -626,14 +628,21 @@
     async function sample() {
       if (stopped) return;
       if (!available() || video.paused || video.ended || video.seeking || video.readyState<2 ||
-          !video.videoWidth || !video.videoHeight || video.currentTime===lastVideoTime) return next();
+          !video.videoWidth || !video.videoHeight || video.currentTime===lastVideoTime) {
+        return next(scene!==lastSampledScene && !root.document.hidden ? PROBE_MS : SAMPLE_INTERVAL);
+      }
+      // Coarse browser clocks may stamp a zero-delay callback with the cut's
+      // own time. Wait one frame so the new observation is strictly newer.
+      if (Date.now()===cutAt) return next(16);
       // Audio can keep advancing while the browser stops decoding video.
       // Only a new picture can independently support a speaker.
       const count=decodedCount(), previous=lastDecoded;
       lastDecoded=count;
       if (root.document.hidden && !(count>previous)) return next();
       const epoch=scene, frameTime=video.currentTime;
-      const startedAt=Date.now();
+      const startedAt=Date.now(), first=lastSampledScene!==epoch;
+      lastSampledScene=epoch;
+      let retry=false;
       reading=true;
       try {
         lastVideoTime=frameTime;
@@ -650,6 +659,9 @@
           return {text:data?.text,confidence:data?.confidence};
         },layout);
         if (!stopped && scene===epoch && !video.seeking && available() && video.currentTime>=frameTime) {
+          // A transition frame can be blurred. Give it one fresh picture, then
+          // return to the regular cadence without competing with transcription.
+          retry=first && !root.document.hidden && !result.matchedMembers.length && !result.roles.length;
           // OCR completes asynchronously, so expose the video time of the sampled frame.
           onObservation({...result,mediaTime:frameTime});
           report(result.matchedMembers.length || result.roles.length
@@ -659,7 +671,8 @@
         fail(error?.name==='SecurityError' ? '이 영상은 브라우저에서 명패를 읽을 수 없습니다.' : '영상 명패 인식이 중단됐습니다.');
       } finally {
         reading=false;
-        next(scene!==epoch ? 60 : Math.max(900,SAMPLE_INTERVAL-(Date.now()-startedAt)));
+        const elapsed=Date.now()-startedAt;
+        next(scene!==epoch ? 0 : retry ? Math.max(50,350-elapsed) : Math.max(900,SAMPLE_INTERVAL-elapsed));
       }
     }
     watchCamera();

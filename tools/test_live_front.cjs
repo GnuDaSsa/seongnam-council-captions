@@ -681,6 +681,10 @@ async function run() {
   const at = offset=>new Date(when+offset).toISOString();
   const observation = (offset,names,roles=[],split=false)=>({capturedAt:at(offset),matchedMembers:names,roles,split,usable:true});
   nameCalls.length = 0;
+  firstOcr.options.onObservation(observation(1,['김옥수'],['과장'],true));
+  assert.match(el('live-status').textContent,/명패.*김옥수 의원.*과장/,'display the desk as soon as the plate arrives, even with no transcript');
+  firstOcr.options.onObservation(observation(2,['김옥수','정연화'],[],true));
+  assert.doesNotMatch(el('live-status').textContent,/김옥수|정연화/,'two different members cannot be shown as one');
   active.onCue({id:'ocr-cue',start:0,end:5,text:rawName,observedAt:when});
   firstOcr.options.onObservation(observation(5,[],[],true));
   assert.equal(speakerInputs.at(-1).at(-1)?.split,true,'keep a split view even when neither desk label was legible');
@@ -703,6 +707,7 @@ async function run() {
   assert.doesNotMatch(el('minutes-preview').textContent,/정연화 위원/,'nameplates do not confirm the minutes speaker');
   firstOcr.options.onObservation({...observation(23,[]),sceneCut:true,interrupted:true});
   assert.equal(speakerInputs.at(-1).at(-1).sceneCut,true,'cut reaches attribution immediately');
+  assert.doesNotMatch(el('live-status').textContent,/정연화|김옥수/,'cut immediately clears the desk names');
   firstOcr.options.onObservation(observation(22,['정연화']));
   assert.equal(latestCaptionSpeaker(),'발언자 미확인','late old OCR cannot restore the previous speaker');
   firstOcr.options.onObservation(observation(25,[]));
@@ -727,6 +732,7 @@ async function run() {
   assert.equal(el('live-captions').dataset.cameraPending,undefined,'a fresh line ends the transition message');
   player.handlers.pause();
   assert.equal(firstOcr.stops,1);
+  assert.doesNotMatch(el('live-status').textContent,/정연화|김옥수/,'pause clears the preview');
   assert.equal(speakerInputs.at(-1).at(-1).matchedMembers.length,0,'pausing after a name cuts off carry-over');
   player.handlers.playing();
   assert.equal(ocrSessions.length,2);
