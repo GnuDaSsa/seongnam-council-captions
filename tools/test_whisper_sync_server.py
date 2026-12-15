@@ -32,7 +32,7 @@ class Request:
 
 class Requests(unittest.TestCase):
     def setUp(self):
-        self.server = NS(server_port=4197, model=Mock(), token='', busy=threading.Lock())
+        self.server = NS(server_port=4197, model=Mock(), token='', busy=threading.Lock(), slots=threading.BoundedSemaphore(2))
 
     def call(self, route='GET /health', *, host='127.0.0.1:4197', origin=svc.ORIGIN,
              headers=(), body=b'', client='127.0.0.1'):
@@ -78,9 +78,57 @@ class Requests(unittest.TestCase):
                                  ([mime, length, 'Transfer-Encoding: chunked'], 400),
                                  ([mime, 'Content-Length: 4'], 400), ([mime, length], 422)]:
             self.assertEqual(self.call('POST /transcribe', headers=fields, body=b'x')[0], expected)
-        with self.server.busy:
+        with self.server.slots, self.server.slots:
             self.assertEqual(self.call('POST /transcribe', headers=[mime, length], body=b'x')[0], 429)
         self.server.model.transcribe.assert_not_called()
+
+    def test_one_waiting_tab_without_parallel_inference(self):
+        entered, finish = threading.Event(), threading.Event()
+        replies = []
+        def run():
+            replies.append(self.call('POST /transcribe', headers=['Content-Type: audio/mp4',
+                                'Content-Length: 1'], body=b'x')[0])
+        def infer(*args):
+            self.assertTrue(self.server.busy.locked())
+            entered.set()
+            self.assertTrue(finish.wait(2))
+            return []
+        second_read = threading.Event()
+        def decode(_):
+            if entered.is_set():
+                second_read.set()
+            return [0.0] * 16000
+        with patch.object(svc, 'decode_audio', side_effect=decode), patch.object(svc, 'transcribe', side_effect=infer) as calls:
+            a = threading.Thread(target=run)
+            b = threading.Thread(target=run)
+            a.start()
+            try:
+                self.assertTrue(entered.wait(1))
+                b.start()
+                self.assertTrue(second_read.wait(1))
+                self.assertEqual(calls.call_count, 1)
+                run()
+                self.assertEqual(replies, [429])
+            finally:
+                finish.set()
+                a.join(2)
+                if b.ident is not None:
+                    b.join(2)
+            self.assertEqual(sorted(replies), [200, 200, 429])
+            self.assertEqual(calls.call_count, 2)
+            self.assertFalse(self.server.busy.locked())
+
+    def test_busy_timeout_releases_slot(self):
+        self.server.busy=Mock()
+        self.server.busy.acquire.return_value=False
+        with patch.object(svc,'decode_audio',return_value=[0.0] * 16000):
+            self.assertEqual(self.call('POST /transcribe', headers=['Content-Type: audio/mp4',
+                                'Content-Length: 1'], body=b'x')[0],429)
+        self.server.busy.acquire.assert_called_once_with(timeout=4)
+        self.server.busy.release.assert_not_called()
+        with self.server.slots:
+            self.assertTrue(self.server.slots.acquire(blocking=False))
+            self.server.slots.release()
 
     def test_post_in_memory(self):
         with patch.object(svc, 'decode_audio', return_value=[0.0] * 16000), \

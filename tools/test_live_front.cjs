@@ -1095,6 +1095,35 @@ async function run() {
     assert.equal(inputs[0],'새로운 발언입니다.','an earlier speaker outside the camera sampling interval is not passed on');
     context.window.CouncilLiveSpeaker=engine;
   }
+  {
+    const m={...official,id:'2996',members:['남가람','민나래'],
+      officialPage:'https://cast.sncouncil.go.kr/live/flashPlayer.jsp?live_no=2996'};
+    let observer,stopCount=0,started=0,recognizing=false;
+    context.Hls=context.window.Hls=class {
+      static isSupported(){return true;}
+      static Events={ERROR:'error'};
+      on(){} loadSource(){} attachMedia(){} destroy(){}
+    };
+    const session={active:true,holding:true,options:{},stop(){},attach(){},begin(){recognizing=true;}};
+    context.window.CouncilLiveSync={create(){return session;}};
+    context.window.CouncilLiveNameplates={observe(opts){started++;observer=opts;return ()=>stopCount++;}};
+    scheduleData={...scheduleData,meetings:[...scheduleData.meetings,m]};
+    await refresh();
+    player.paused=true;player.readyState=0;
+    chooseCommittee(m.id);await settle();
+    assert.ok(recognizing);
+    assert.equal(started,1,'prepare Korean OCR while synchronized playback is buffering');
+    player.handlers.waiting();
+    observer.onObservation({capturedAt:new Date().toISOString(),matchedMembers:['남가람'],roles:[],usable:true});
+    assert.doesNotMatch(el('live-status').textContent,/남가람/,'no candidate until playback');
+    session.holding=false;player.paused=false;player.readyState=4;player.handlers.playing();
+    assert.equal(started,1,'reuse the prepared reader');
+    assert.equal(stopCount,0);
+    observer.onObservation({capturedAt:new Date().toISOString(),matchedMembers:['민나래'],roles:[],usable:true});
+    assert.match(el('live-status').textContent,/민나래/);
+    player.paused=true;player.handlers.pause();
+    assert.equal(stopCount,1,'real pauses must still release the active worker');
+  }
   console.log('PASS: player and tab speaker attribution, roster refresh, shared archive, name cleanup, verified OCR, raw evidence, manual minutes edits and exports');
 }
 run().catch(error=>{console.error(error);process.exitCode=1});

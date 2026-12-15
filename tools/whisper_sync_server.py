@@ -170,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
         length = int(lengths[0])
         if not 0 < length <= MAX_BYTES:
             return self.reply(413 if length else 400)
-        if not self.server.busy.acquire(blocking=False):
+        if not self.server.slots.acquire(blocking=False):
             return self.reply(429)
         try:
             try:
@@ -183,12 +183,18 @@ class Handler(BaseHTTPRequestHandler):
                 pcm = decode_audio(data)
             except (ValueError, OSError, EOFError):
                 return self.reply(422)
+            # One other local tab may be using the model for a few seconds.
+            # Keep inference serial and stay within the 11 s client deadline.
+            if not self.server.busy.acquire(timeout=4):
+                return self.reply(429)
             try:
                 cues = transcribe(self.server.model, pcm)
             except Exception:
                 return self.reply(503)
+            finally:
+                self.server.busy.release()
         finally:
-            self.server.busy.release()
+            self.server.slots.release()
         return self.reply(200, {'version': 1, 'duration': len(pcm) / RATE, 'cues': cues})
 
     do_GET = do_POST = do_OPTIONS = dispatch
@@ -201,6 +207,7 @@ class LocalServer(ThreadingHTTPServer):
         self.model = model
         self.token = os.getenv('COUNCIL_WHISPER_TOKEN', '')
         self.busy = threading.Lock()
+        self.slots = threading.BoundedSemaphore(2)
         super().__init__(('127.0.0.1', port), Handler)
 
 

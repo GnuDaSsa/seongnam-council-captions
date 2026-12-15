@@ -207,9 +207,15 @@
     }
     frame.hidden = true; el('live-status').textContent = mode === 'tab' ? '공유 탭 재생 중' : '영상 재생 중';
     controls();
+    if (nameplateLease) nameplateLease.preparing=false;
     if (!startAutomaticPlayer()) startNameplates();
   });
-  for (const event of ['pause','waiting','seeking','emptied','ended','error']) video.addEventListener(event,stopNameplates);
+  for (const event of ['pause','waiting','seeking','emptied','ended','error']) video.addEventListener(event,()=>{
+    // During initial HLS attachment the element may emit waiting or seek
+    // before the first picture. No name has been accepted at this point.
+    if (nameplateLease?.preparing && ahead?.active && event!=='ended' && event!=='error') return;
+    stopNameplates();
+  });
   video.addEventListener('error', () => {
     if (!liveVisible || mode === 'tab' || !canCapturePlayer()) return;
     markPlaybackUnavailable();
@@ -1050,10 +1056,12 @@
       recordNameplate(observations,{capturedAt,matchedMembers:[],roles:[],split:false,usable:false,interrupted:true});
     }
   }
-  function startNameplates() {
+  function startNameplates(preparing=false) {
     const observe = window.CouncilLiveNameplates?.observe;
-    if (nameplateLease || !personal || !liveVisible || document.hidden || mode !== 'player' ||
-      video.paused !== false || video.ended || video.seeking || video.readyState < 2 || !isOfficialNameplateVideo()) return;
+    // Load the Korean worker while synchronized playback fills its buffer.
+    // The reader itself waits for video frames and current() rejects early rows.
+    if (nameplateLease || !personal || !liveVisible || document.hidden || mode !== 'player' || video.ended ||
+        (!preparing && (video.paused !== false || video.seeking || video.readyState < 2)) || !isOfficialNameplateVideo()) return;
     if (!meeting.members?.length) {
       showPlateState('위원 명단을 확인할 수 없어 영상 명패 대조를 보류합니다.');
       return;
@@ -1061,14 +1069,14 @@
     const unavailable = '영상 명패를 읽지 못해 발언 내용으로만 화자를 추정합니다.';
     if (!observe) { showPlateState(unavailable); return; }
     showPlateState('');
-    const lease = {chosen:selection,session:generation,record:personalRecord,stop:null};
+    const lease = {chosen:selection,session:generation,record:personalRecord,stop:null,preparing};
     nameplateLease = lease;
     const fail = () => {
       if (nameplateLease !== lease) return;
       stopNameplates();
       showPlateState(unavailable);
     };
-    const current = () => nameplateLease === lease && lease.chosen === selection && lease.session === generation &&
+    const current = () => !lease.preparing && nameplateLease === lease && lease.chosen === selection && lease.session === generation &&
       mode === 'player' && personal && liveVisible && (!document.hidden || typeof video.getVideoPlaybackQuality==='function') &&
       !video.paused && !video.ended &&
       !video.seeking && video.readyState >= 2 && isOfficialNameplateVideo();
@@ -1250,7 +1258,7 @@
           if (starting) startupEnd = {reason};
           else captureEnded(reason);
         }});
-      startNameplates();
+      startNameplates(ahead?.holding===true);
       await capture;
       starting = false;
       if (startupEnd) captureEnded(startupEnd.reason);
