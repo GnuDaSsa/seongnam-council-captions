@@ -2,8 +2,64 @@
   "schemaVersion": 1,
   "launchDate": "2026-11-25",
   "sourceUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp",
-  "updatedAt": "2026-12-10T10:57:39Z",
+  "updatedAt": "2026-12-15T16:20:13Z",
   "meetings": [
+    {
+      "id": "5639",
+      "title": "제2차 예산결산특별위원회-2",
+      "date": "2026-12-15",
+      "body": "예산결산특별위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5639&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0007&pageNo=1",
+      "registeredOn": "2026-12-15",
+      "session": 315,
+      "durationSeconds": 12215,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0007/20261215185244408.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
+    {
+      "id": "5638",
+      "title": "제2차 예산결산특별위원회-1",
+      "date": "2026-12-15",
+      "body": "예산결산특별위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5638&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0007&pageNo=1",
+      "registeredOn": "2026-12-15",
+      "session": 315,
+      "durationSeconds": 7894,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0007/20261215184440905.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
+    {
+      "id": "5634",
+      "title": "제1차 예산결산특별위원회-2",
+      "date": "2026-12-14",
+      "body": "예산결산특별위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5634&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0007&pageNo=1",
+      "registeredOn": "2026-12-14",
+      "session": 315,
+      "durationSeconds": 27753,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0007/20261214220846892.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
+    {
+      "id": "5633",
+      "title": "제1차 예산결산특별위원회-1",
+      "date": "2026-12-14",
+      "body": "예산결산특별위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5633&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0007&pageNo=1",
+      "registeredOn": "2026-12-14",
+      "session": 315,
+      "durationSeconds": 6693,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0007/20261214170549630.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
     {
       "id": "5631",
       "title": "제5차 행정교육위원회-2",
@@ -990,18 +1046,13 @@
       "date": "2026-11-25",
       "body": "행정교육위원회",
       "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5554&position=0",
-      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0003&pageNo=1",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0003&pageNo=2",
       "registeredOn": "2026-11-25",
       "session": 315,
-      "durationSeconds": 17482,
-      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0003/20261125194835064.mp4/playlist.m3u8",
-      "liveMeetingId": "2852",
-      "status": "partial",
-      "coverage": "생중계 자막 14:35:13~16:28:16 (한국시간) · 기록된 중단 2건 · 영상 일부",
-      "files": {
-        "txt": "/data/vod-archive/5554-caee3d2227fe22f345757d6ef6e866f8ecce880a7f5a7599ddd1d3960c5528e2.txt",
-        "hwpx": "/data/vod-archive/5554-db0bbdb53393ba087cfbcf80054a48799ad1348d441c2260a5c0c164a252ad7f.hwpx"
-      }
+      "durationSeconds": 14731,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0003/20261215183600658.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
     },
     {
       "id": "5552",
@@ -1050,8 +1101,8 @@
       "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0002&pageNo=1",
       "registeredOn": "2026-11-25",
       "session": 315,
-      "durationSeconds": 6883,
-      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0002/20261125162136220.mp4/playlist.m3u8",
+      "durationSeconds": 6655,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0002/20261215144030006.mp4/playlist.m3u8",
       "status": "pending",
       "coverage": "공식 영상 공개 · 회의록 파일 미제공"
     }
