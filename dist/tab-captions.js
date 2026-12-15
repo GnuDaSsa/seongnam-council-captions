@@ -280,7 +280,21 @@
               queueRefinement(item);
             } else if (completed && data.rejected) reportGap(completed,'recognition');
             else if (text) {
-              onCue({text,rawText:text,rejected:!!data.rejected,start:data.start,end:data.end,observedAt,...playback,...markForReview(text)});
+              const split=completed && data.turnBreak;
+              const first=split && text.slice(0,split.index).trim();
+              const second=split && text.slice(split.index).trim();
+              if (split && Number.isInteger(split.index) && split.index>0 && split.index<text.length &&
+                  first && second && Number.isFinite(split.offset) && split.offset>=.4 &&
+                  split.offset<=data.end-data.start-.4 && Number.isFinite(observedAt)) {
+                const cut=data.start+split.offset;
+                for (const [part,start,end,clock] of [[first,data.start,cut,observedAt],
+                  [second,cut,data.end,observedAt+Math.round(split.offset*1000)]]) {
+                  onCue({text:part,rawText:part,rejected:false,start,end,observedAt:clock,
+                    timingBasis:'speech-pause',...playback,...markForReview(part)});
+                }
+              } else {
+                onCue({text,rawText:text,rejected:!!data.rejected,start:data.start,end:data.end,observedAt,...playback,...markForReview(text)});
+              }
             }
           }
           dispatchNext();

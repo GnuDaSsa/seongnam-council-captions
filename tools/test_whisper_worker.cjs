@@ -230,3 +230,44 @@ test('malformed output and a long same-number loop are not spoken evidence',asyn
     assert.equal(h.messages.at(-1).rejected,i!==2);
   }
 });
+
+test('anchor a turn change to a measured pause, never just to a question mark',async()=>{
+  const ask='지역 업체의 참여를 확대할 계획이 있으십니까?';
+  const answer='저희가 이 행사 예산이 통과되는 대로 바로 준비하겠습니다.';
+  const mixed=ask+' '+answer;
+  const run=async (text,samples)=>{
+    const h=harness({outputs:[text]});
+    await h.send({type:'init',quality:'shared-grade',hints:'예산결산특별위원회'});
+    await h.send({type:'audio',samples,start:75,end:75+samples.length/16000,catchUp:true});
+    return h.messages.at(-1);
+  };
+  const samples=voices(4.4,6.4,1.4);
+  samples.fill(.09,16000*5,16000*5+320); // isolated click during a real pause
+  const good=await run(mixed,samples);
+  assert.equal(good.text,mixed);
+  assert.equal(good.turnBreak?.index,ask.length);
+  assert.ok(Math.abs(good.turnBreak.offset-5.1)<.025);
+  for(const [text,audio] of [
+    [mixed,voices(4.4,6.4,.16)], [mixed,voices(9.2,1.2,.7)],
+    ['“'+mixed+'”라고 말했습니다.',samples],
+    [ask+' 저희가 얼마를 신청해야 합니까?',samples],
+    [ask+' 저도 그 점이 궁금합니다.',samples],
+    [ask+' 아니면 시간을 더 드려야 합니까?',samples]
+  ])assert.equal((await run(text,audio)).turnBreak,undefined,text);
+});
+
+test('several seconds of speech cannot seed later turns with a bare prompt word or duplicated fragment',async()=>{
+  const full='올해는 각 동별로 주민 의견을 모으고 있습니다.';
+  for(const value of ['예산,','의원,','의장, 의원, 위원장, 성남시, 예산, 조례, 집행부.', '이의 위원장에 대해 이의 위원장에 대해']){
+    const h=harness({outputs:[value,full]});
+    await h.send({type:'init',quality:'shared-grade',hints:'예산결산특별위원회'});
+    await h.send({type:'audio',samples:new Float32Array(7*16000).fill(.07),start:0,end:7,catchUp:true});
+    assert.equal(h.messages.at(-1).text,full);
+    assert.deepEqual([...h.decodes.at(-1).options.decoder_input_ids],[9,10,11,12]);
+  }
+  const h=harness({outputs:['예산.', '의원님께서 주신 의견입니다.', '정말로 그렇습니다. 정말로 그렇습니다.', '10억, 10억.']});
+  await h.send({type:'init',quality:'shared-grade',hints:'본회의'});
+  for(const n of [1,6,7,9]) await h.send({type:'audio',samples:new Float32Array(n*16000).fill(.07),start:0,end:n});
+  assert.equal(h.decodes.length,4);
+  assert.equal(h.messages.at(-1).text,'10억, 10억.');
+});

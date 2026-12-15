@@ -158,6 +158,30 @@ async function checkCameraCut() {
  window.CouncilTabCapture.stop();
 }
 
+async function checkTurnClock() {
+ const cues=[];
+ const model=await startPersonal(true,{onCue:row=>cues.push(row)});
+ model.onmessage(smallReady);
+ pcm(voice,10);
+ const pending=model.messages.at(-1);
+ const question='지원을 확대할 예정입니까?';
+ const answer='저희가 적극 검토하겠습니다.';
+ model.onmessage({data:{type:'result',text:question+' '+answer,start:0,end:10,turnBreak:{index:question.length,offset:4.56}}});
+ assert.equal(cues.length,2);
+ assert.equal(cues[0].text,question);
+ assert.equal(cues[1].text,answer);
+ assert.equal(cues[0].observedAt,pending.observedAt);
+ assert.equal(cues[1].observedAt,pending.observedAt+4560);
+ assert.equal(cues[0].end,cues[1].start);
+ assert.equal(cues[1].end,10);
+ assert.ok(cues.every(c=>c.rawText===c.text && c.timingBasis==='speech-pause'));
+ pcm(voice,5);pcm(quiet,2);
+ model.onmessage({data:{type:'result',text:question+' '+answer,start:10,end:17,turnBreak:{index:question.length,offset:-1}}});
+ assert.equal(cues.length,3);
+ assert.equal(cues[2].text,question+' '+answer);
+ window.CouncilTabCapture.stop();
+}
+
 async function checkUnexpectedModel() {
  const ended=[];
  const model=await startPersonal(false,{onEnd:reason=>ended.push(reason)});
@@ -176,6 +200,7 @@ async function checkUnexpectedModel() {
  await checkWarmup();
  await checkPauseLatency();
  await checkCameraCut();
+ await checkTurnClock();
  await checkUnexpectedModel();
  console.log('PASS: personal live captions use Small for player and tab audio, preserve the first speech, and report gaps without downgrading');
 })().catch(e=>{console.error(e);process.exitCode=1});

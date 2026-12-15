@@ -42,6 +42,42 @@ function suspectText(text) {
 }
 
 const letters=text=>text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+// One decode may contain the end of a member's question and an officer's
+// reply. Split only when the text and a real gap in the captured PCM agree.
+function measuredTurnBreak(samples,text) {
+  if (typeof text!=='string' || samples.length<32000 || /[“”‘’「」『』"'<>]|\uFFFD/u.test(text)) return null;
+  const pair=/^([^?？]{3,}(?:까|나요|가요|죠|세요|건지요|습니까|있어요|없어요)[?？])\s*((?:(?:네|예)[.,，\s]+)?(?:저희(?:가|는|쪽|부서|시)|말씀하신|질의하신|답변\s*드리|그렇습니다|맞습니다|아닙니다)[^?？]*)$/u.exec(text);
+  if (!pair || /(?:라고|라며)\s*(?:했|말씀|물었|인용)|질문드리|여쭤보/u.test(pair[2])) return null;
+  const left=letters(pair[1]).length, right=letters(pair[2]).length;
+  if (left<4 || right<4 || !/(?:습니다|겠습니다|입니다|드리|저희가|저희는)/u.test(pair[2])) return null;
+  const rate=16000,frame=320,activity=[];
+  for(let i=0;i+frame<=samples.length;i+=frame) {
+    let energy=0;
+    for (let k=i;k<i+frame;k++) energy+=samples[k]*samples[k];
+    activity.push(energy/frame>=(220/32768)**2);
+  }
+  for(let i=1;i<activity.length-1;i++) {
+    if (activity[i] && !activity[i-1] && !activity[i+1]) activity[i]=false;
+  }
+  const voiced=activity.filter(Boolean).length;
+  let total=0, start=-1;
+  const candidates=[];
+  for(let i=0;i<activity.length;i++) {
+    if (!activity[i]) {
+      if (start<0) start=i;
+      continue;
+    }
+    if (start>=0 && i-start>=18 && total>=23 && voiced-total>=23) {
+      const error=Math.abs(total/voiced-left/(left+right));
+      if (error<=.13) candidates.push({error,offset:(start+i)*frame/(2*rate)});
+    }
+    start=-1;total++;
+  }
+  candidates.sort((a,b)=>a.error-b.error);
+  if (!candidates.length || (candidates.length>1 && candidates[1].error-candidates[0].error<.06)) return null;
+  return {index:pair[1].length,offset:candidates[0].offset};
+}
+
 function recoveryBreak(audio,text) {
   const length=letters(text).length, rate=16000, frame=320;
   if (audio.length<rate*9 || length<3 || length>42) return 0;
@@ -120,6 +156,11 @@ async function recognizeSmall(data) {
   // committee name. Never propagate a repeated hint into the next prompt.
   const hintOnly=value=>{
     const s=letters(value);
+    // Under load even a 16 s answer can collapse into "예산," or "의원,".
+    // Retry without the meeting / previous turn only after sustained voice.
+    if (voicedSeconds>=2.4 && /^(?:의장|의원|위원장|성남시|예산|조례|집행부)+$/u.test(s)) return true;
+    if (voicedSeconds>=3.5 && !/[.!?。！？\d]/u.test(value) && /^([가-힣]{7,20})\1+$/u.test(s) &&
+        /(?:의원|위원장|집행부|위원회)/u.test(s) && !/(?:니다|세요|어요|해요|군요|지요)$/u.test(s)) return true;
     return !!committeeHint && !!s && s.length%committeeHint.length===0 &&
       s===committeeHint.repeat(s.length/committeeHint.length) &&
       (voicedSeconds>=4 || (voicedSeconds>=2 && s.length>committeeHint.length));
@@ -155,8 +196,9 @@ async function recognizeSmall(data) {
   }
   if (unusable(text)) return {text:'',rejected:true};
   const rejected=hintOnly(text) || suspectText(text) || (!text && voicedSeconds>=2.4);
-  if (text && !rejected) previousText=text.slice(-300);
-  return {text,rejected};
+  const turnBreak=text && !rejected && measuredTurnBreak(data.samples,text);
+  if (text && !rejected) previousText=(turnBreak ? text.slice(turnBreak.index).trim() : text).slice(-300);
+  return {text,rejected,...(turnBreak ? {turnBreak} : {})};
 }
 
 self.onmessage = async ({data}) => {

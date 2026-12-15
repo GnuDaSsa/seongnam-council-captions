@@ -199,3 +199,26 @@ runInNewContext(source, {module:optionalModule, require(path) {
 }});
 assert.deepEqual({...optionalModule.exports.correct(misheardName, {members})}, {text:misheardName, changed:false});
 console.log('PASS: meeting-default corrections, ten captured cues, roster names, verified cue-aligned nameplates, raw and staff edits');
+
+// Recorded opening and committee clips. Preserve numbers, quoted forms and spelling discussions.
+for (const [asHeard,expected] of [
+  ['성원이 되었음으로 제 313회 성남시의회의 제1자 정래회의', '성원이 되었으므로 제 313회 성남시의회 제1차 정례회'],
+  ['제1자 경제환경위원회를 계획하겠습니다.', '제1차 경제환경위원회를 개의하겠습니다.'],
+  ['의회사무구 경제환경위원회 담당 직원입니다.', '의회사무국 경제환경위원회 담당 직원입니다.'],
+  ['제 313회 성남시의회의 제 1차 정내외 경제환경위원회 소집에 관한', '제 313회 성남시의회 제 1차 정례회 경제환경위원회 소집에 관한'],
+  ['성남시의회 회의 규칙 제20조회 규정에 의하여', '성남시의회 회의 규칙 제20조의 규정에 의하여'],
+  ['일부 개정 조례한 등 총 3건', '일부 개정 조례안 등 총 3건'],
+  ['2025 회개년도 결산 승인한 예비 심사', '2025 회계연도 결산 승인안 예비 심사'],
+  ['2025회계연도 세입세출 및 기금결상 승인한', '2025회계연도 세입세출 및 기금결산 승인안'],
+  ['생활패기물 배출자에게 생활패기물 수거 용기를 지원', '생활폐기물 배출자에게 생활폐기물 수거 용기를 지원'],
+  ['전문위원 검토보구는 나눠드린 자료로 가름하겠습니다.', '전문위원 검토보고는 나눠드린 자료로 갈음하겠습니다.'],
+  ['지리하실 위원님 계십니까?', '질의하실 위원님 계십니까?'],
+  ['2027년도 예산한 심사', '2027년도 예산안 심사']
+]) {
+  assert.equal(result(asHeard),expected,asHeard);
+  assert.equal(result(expected),expected);
+  assert.deepEqual(expected.match(/\d+/g),asHeard.match(/\d+/g));
+}
+for (const untouched of ['올해 행사를 계획하겠습니다.', '회개년도에 대한 설명', '모임을 승인한 직원', '거래 조회 규정에 의하여',
+  '“전문위원 검토보구는”이라는 발음입니다.', '생활패기물 배출자라는 오타가 있습니다.', '성남시의회의 예산입니다.', '과장님, 이 안을 승인한 겁니까?',
+  '제1자 행정교육위원회를 계획하겠습니다라는 표현은 오인식입니다.', '그는 “지리하실 위원님 계십니까?”라고 썼다.']) assert.equal(result(untouched),untouched);

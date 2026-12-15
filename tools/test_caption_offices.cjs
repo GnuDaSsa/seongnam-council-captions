@@ -95,3 +95,18 @@ test('a dated oath signature or committee report invitation gives a rank without
   assert.ok(!run([oath[0],oath[1].replace('15일','12일')],settings).c1?.roleOnly);
   assert.ok(!run([report[0],report[1].replace('도시건설','경제환경')],settings).c1?.roleOnly);
 });
+
+test('acting staff keep their capacity, and references to public markets are not mayor introductions',()=>{
+  const acting={name:'한가름',role:'성남문화재단감사실장직무대행'};
+  const normalized=api.captionSpeaker(acting);
+  assert.deepEqual([normalized.name,normalized.role,normalized.roleOnly],['','실장 직무대행',true]);
+  assert.deepEqual(api.captionSpeaker(normalized),normalized);
+  assert.equal(run(['성남문화재단 감사실장 직무대행 한가름입니다.']).c0?.role,'실장 직무대행');
+  for(const text of ['모란시장입니다.','이곳은 수산 시장입니다.','이것은 인공지능 시장 전망입니다.',
+    '간부 소개를 드리겠습니다. 지역경제과장 한가름입니다.']) {
+    assert.ok(!run([text]).c0?.roleOnly,text);
+  }
+  assert.equal(run(['성남시장 한가름입니다.']).c0?.role,'시장');
+  assert.equal(run(['부시장 한가름입니다.']).c0?.role,'부시장');
+  assert.equal(run(['시장님, 내년에도 이 사업을 추진하십니까?', '네, 그렇습니다.']).c1?.role,'시장');
+});

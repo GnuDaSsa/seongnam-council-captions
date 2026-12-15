@@ -473,7 +473,7 @@
       if (anchor?.dataset.liveCue===line.dataset.liveCue) scrollAnchor=line;
       const interval = `수집 구간 ${stamp(cue.start)} ~ ${stamp(cue.end)}`;
       time.textContent = cue.observedAt ? new Date(cue.observedAt).toLocaleTimeString('ko-KR', {timeZone:'Asia/Seoul',hour12:false}) : stamp(cue.start);
-      time.title = interval;
+      time.title = interval+(cue.timingBasis==='speech-pause' ? ' · 음성 휴지 기준으로 구간 분리' : '');
       const person = document.createElement('strong'); person.className = 'cue-speaker'; person.textContent = speakerLabel(cue); content.append(person);
       if (cue.speaker && !cue.speakerConfirmed && !automaticSpeaker(cue)?.roleOnly && speakerLabel(cue) !== '발언자 미확인') {
         const details = document.createElement('details'), summary = document.createElement('summary'), reason = document.createElement('small');

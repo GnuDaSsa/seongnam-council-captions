@@ -75,6 +75,27 @@
       .replace(/(제?[ \t]*[0-9]+[ \t]*판교[ \t]*)테크(?:노|놀)베리(?=[ \t]+타당성)/gu, '$1테크노밸리');
   }
 
+  // Limit corrections to the formula actually being spoken. Never supply a
+  // missing number, a person's name or a clause from the agenda.
+  function correctCommitteeTerms(text) {
+    if (spellingDiscussion.test(text) || /["'‘’“”「」『』]/u.test(text)) return text;
+    return text
+      .replace(/(성원이[ \t]+)되었음으로(?=[ \t]+제[ \t]*\d+회)/gu, '$1되었으므로')
+      .replace(/(제[ \t]*\d+회[ \t]+성남시의회)의?(?=[ \t]+제[ \t]*\d+(?:자|차)[ \t]+정(?:래회|례회|내외))/gu, '$1')
+      .replace(/(성남시의회[ \t]+제[ \t]*\d+)(?:자|차)[ \t]+(?:정래회의?|정내외)(?=[ \t]|$|[.])/gu, '$1차 정례회')
+      .replace(/(제[ \t]*\d+)(?:자|차)([ \t]+(?:의회운영|행정교육|경제환경|문화복지체육|도시건설|예산결산특별|윤리특별)위원회를[ \t]+)계획하겠습니다(?=[.!]|$)/gu, '$1차$2개의하겠습니다')
+      .replace(/의회사무구(?=[ \t]+[가-힣]{2,8}위원회[ \t]+담당)/gu, '의회사무국')
+      .replace(/(회의[ \t]*규칙[ \t]+제[ \t]*\d+조)회(?=[ \t]+규정에[ \t]+의)/gu, '$1의')
+      .replace(/(개정[ \t]*조례)한(?=[ \t]+등[ \t]+총[ \t]*\d+건)/gu, '$1안')
+      .replace(/(\d{4}[ \t]*)회개년도(?=[ \t]+결산)/gu, '$1회계연도')
+      .replace(/(세입[ \t]*세출[ \t]+및[ \t]+기금)결상([ \t]+)승인한(?=[ \t]+예비|$)/gu, '$1결산$2승인안')
+      .replace(/(결산[ \t]+)승인한(?=[ \t]+예비[ \t]*심사)/gu, '$1승인안')
+      .replace(/생활[ \t]*패기물(?=[ \t]*(?:배출자|수거[ \t]*용기|처리[ \t]*시설))/gu, '생활폐기물')
+      .replace(/(전문위원[ \t]+검토)보구(?=는|를|서|로|[ \t]|$)/gu, '$1보고')
+      .replace(/(?<![가-힣])지리하실(?=[ \t]+(?:의원|위원)님)/gu, '질의하실')
+      .replace(/(\d{4}년도[ \t]+)예산한(?=[ \t]+심사)/gu, '$1예산안');
+  }
+
   function correctAgendaWording(text) {
     // The 312th session's committee record confirms these agenda announcement forms.
     return text
@@ -152,6 +173,7 @@
     }
     result += original.slice(cursor);
     result = correctAgendaWording(correctReportedTerms(correctIndustryAgency(correctDepartment(correctOfficialInquiry(correctCompletion(result))))));
+    result = correctCommitteeTerms(result);
     const changed = result !== original;
     if (Array.isArray(options?.members) && options.members.length) {
       const nameCorrection = getNameCorrection();
