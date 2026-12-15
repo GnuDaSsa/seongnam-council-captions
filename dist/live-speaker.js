@@ -660,6 +660,8 @@
     if (evidence.length>1) {
       const source=byId.get(evidence[0]);
       if (source!==previous || !adjacent(source,cue,gaps,policy.handoffSeconds)) return null;
+      if (name && meeting.staffLabelsOnly===true && source.capture==='player' && clean(source.rawText) &&
+          textOf(source)!==clean(source.rawText) && TURN_CALL_RE.test(textOf(source))) return null;
       if (ANSWER_TO_OTHER.test(textOf(source))) return null;
       if (name && hasOtherMember(cue,meeting,name)) return null;
     }
@@ -1405,10 +1407,19 @@
   // An opinion about what the chair should consider at budget reconciliation,
   // not a chair announcing the start of that procedure.
   const budgetRecommendation=/^(?:우리|추후|이번|향후|나중에|예산안?){0,3}[계개]수조정(?:때|시|에서|할때)[^.!?。！？]{0,75}위원장님(?:이|께서)[^.!?。！？]{0,30}(?:참고|참조|반영|고려|검토)(?:하셨|해주셨)으면좋겠(?:다는생각을합니다|다고생각합니다)[.。!！]?이상입니다[.。!！]?$/u;
+  const measureSubject=/(?:예산|경비|(?:건립|공사|설계|시설|관리|운영|지원|사업)비|단가|비용|금액|총액|잔액|규모|비율|비중|집행률|증감률|인원|인력|인구|대상자|참여자|수량|건수|횟수|개소|가구|세대)/u;
+  const measuredValue=/\d[\d,.]*(?:천|백)?(?:억원?|만원?|천원|원|명|곳|개소?|건|회|대|%|퍼센트|가구|세대)/u;
+  const amountReply=new RegExp(measuredValue.source+'(?:정도|가량)?(?:입니다|됩니다|이었습니다|였습니다)[.。!！]?','u');
+  function measureQuestion(words) {
+    if (!/[?？]$/u.test(words) || !(measureSubject.test(words) || businessIssue.test(words))) return false;
+    return /(?:어느(?:정도|수준|규모)|얼마|몇)[^.!?。！？]{0,28}[?？]$/u.test(words) ||
+      /(?:대비|보다|전년|지난해|작년)[^.!?。！？]{0,30}(?:증가|감소|증액|감액|차이|늘|줄|높|낮|많|적)/u.test(words) ||
+      (measuredValue.test(words) && /(?:맞|되|인가|입니까|이죠|이었)[^.!?。！？]{0,12}[?？]$/u.test(words));
+  }
   function ambiguousSplitSpeech(text) {
     // A survey question recounted by the speaker and a short "-잖아요"
     // rejoinder are not independent proof that the member has the floor.
-    return (!/[?？]/u.test(text) && /잖아요[.。!！]?$/u.test(text)) ||
+    return (!/[?？]/u.test(text) && /잖아요[.。!！]?$/u.test(text)) || amountReply.test(text.replace(/\s/g,'')) ||
       /(?:여쭤|물어)\s*(?:봤|보았)|물었습니다|[?？].{0,50}(?:\.{3}|…)\s*(?:제가|저는|저희)|^(?:(?:네|예)[,，.。\s]+)?(?:맞습니다|그렇습니다|아닙니다)[,，.。!\s].*[?？]/u.test(text) ||
       personalOtherIntro.test(text);
   }
@@ -1433,7 +1444,7 @@
       // ASR sometimes punctuates a direct request for the calculation as a statement.
       const called=calls.length ? captionRank(calls[0][1]) : '';
       const calculation=!!called && /^님(?:은|도|,|，)?(?:어떤|무슨|어떻게)[^.!?。！？]{0,25}(?:통계|산출|계산|조사|수치|금액|자료|근거).{0,80}어떻게[^.!?。！？]{0,16}(?:하셨어요|주셨어요|하셨나요)[.。?？]?$/u.test(words.slice(calls[0].index+calls[0][1].length));
-      if (!calculation && (/말씀하신/u.test(words) || !/(?:어떤|어떠한|어떻게|언제|어디|왜|누구|얼마|몇|무엇|뭘|이유|근거)[^.!?。！？]{0,55}[?？]/u.test(words) ||
+      if (!calculation && !measureQuestion(words) && (/말씀하신/u.test(words) || !/(?:어떤|어떠한|어떻게|언제|어디|왜|누구|얼마|몇|무엇|뭘|이유|근거)[^.!?。！？]{0,55}[?？]/u.test(words) ||
           !(businessIssue.test(words) || /평가|절차|매각|부지|심사|조치|입찰/u.test(words)) ||
           !/(?:[?？]|[?？][^.!?。！？]{1,90}죠[.。]?)$/u.test(words))) return null;
       return {id,cue,at:covered.at,end:covered.end,called,calculation};
@@ -1476,6 +1487,24 @@
       recent.push(row);
       if (recent.length>3) recent.shift();
       for (let i=recent.length-1;i>=0;i--) verify(recent.slice(i));
+    }
+    // One unbroken answer to a measured question, with the same executive
+    // rank on both sides. A number repeated by the member is not an answer.
+    for (const [i,{id,cue}] of ordered.entries()) {
+      const prior=ordered[i-1],asked=result[prior?.id];
+      if (asked?.basis!=='split-plate-question' || result[id] || cue.capture!=='player' ||
+          cue.speakerConfirmed || cue.speaker?.confirmed || cue.source==='minutes_aligned' || cue.provisional || cue.stage==='draft' ||
+          cue.flags?.some(f=>f==='mixed_speaker'||f==='multi_speaker') || !adjacent(prior.cue,cue,gaps,1,0.1)) continue;
+      const words=registeredStaffText(cue).replace(/\s/g,''),questionWords=textOf(prior.cue).replace(/\s/g,'');
+      if (!measureQuestion(questionWords) || !measureSubject.test(words) || /[?？]|님|의원|위원|제생각/u.test(words) ||
+          !amountReply.test(words) || !/^(?:(?:네|예)[,，.。]?)?[^.!。！]{3,70}(?:입니다|됩니다|이었습니다|였습니다)[.。!！]?$/u.test(words)) continue;
+      const before=indexed.forCue(prior.cue),now=indexed.forCue(cue);
+      if (!now || now.plates.length<2 || indexed.interruptions.some(t=>t>=before.at && t<now.end)) continue;
+      const rank=splitOfficeRank(now.plates[0]);
+      if (!rank || now.plates.at(-1).time-now.plates[0].time<4200 ||
+          coveredPersonalPlates(indexed.plates,before.at,now.end).some(p=>p.conflictingMatch || p.members.length!==1 ||
+            p.members[0]!==asked.name || p.roles.length!==1 || splitOfficeRank(p)!==rank)) continue;
+      result[id]={name:'',role:rank,confidence:'low',method:'수량 질의 직후 직접 답변과 분할 화면 직책 대조 (추정)',evidence:[prior.id,id]};
     }
   }
   // This pass may upgrade a specific cue, never start a new open-ended floor.
@@ -2345,7 +2374,11 @@
           const who = honorific === 'informal'
             ? null
             : matchRosterMember(callMatch[1], meeting, {allowSurname: honorific === 'formal', strictOnly: honorific !== 'formal' || (cue.flags || []).includes('name'), preferredNames});
-          openTurn(who || '', id, who ? '위원장 호명 기반 질의 턴' : '질의 턴 (호명 이름 미확인)', start);
+          // An ASR correction or a fuzzy match cannot start a named floor on
+          // its own. The independent call/plate check runs after scene isolation.
+          const needsPlate=meeting.staffLabelsOnly===true && cue.capture==='player' && who &&
+            (editedOrGapped || clean(callMatch[1])!==who);
+          openTurn(needsPlate ? '' : who || '', id, who && !needsPlate ? '위원장 호명 기반 질의 턴' : '질의 턴 (호명 이름 미확인)', start);
           state.justCalled = Boolean(who);
         } else if (inTurnSummons) {
           // An official summoned to answer inside a member's turn: keep the turn, expect an answer.
@@ -2831,6 +2864,151 @@
     });
   }
 
+  // A complete floor instruction names its recipient, not its speaker. Verify
+  // the original utterance as well as any name-only display correction.
+  const floorInstruction=/^(?:(?:예|네|자|다음은?|그러면|이어서|먼저|우리|또|다른(?:의원|위원)님|수고하셨습니다)[,，.。]*){0,6}([가-힣]{2,4})(?:의원|위원)님[,，.。]*(?:먼저|추가로?|보충|계속해서)?(?:질의|지리|질문|발언|말씀)(?:을|를)?(?:해주(?:십시오|세요|시기바랍니다)|하시(?:기바랍니다|죠)|하시길바랍니다|하십시오|하세요)[.!。！]?$/u;
+  function isFloorCall(text) { return floorInstruction.test(clean(text).replace(/\s/g,'')); }
+  // A budget comparison can span several ASR chunks. Each chunk needs its
+  // own repeated observations. Never carry an identity out of this check.
+  function observedOpinions(meeting,ordered,observations,gaps,result,eligible,cuts,stops) {
+    let plates;
+    const consistent=(seen,split)=>{
+      if (seen.length<2 || seen.at(-1).time-seen[0].time<4200) return null;
+      const name=seen[0].members[0],rank=split ? splitOfficeRank(seen[0]) : '';
+      if (!name || !uniqueMember(meeting,name) || (split && !rank) || seen.some((p,i)=>
+          p.conflictingMatch || p.split!==split || p.members.length!==1 || p.members[0]!==name ||
+          (i && p.time-seen[i-1].time>7000) || (split ? p.roles.length!==1 || splitOfficeRank(p)!==rank :
+            p.roles.length || p.verifiedName!==name))) return null;
+      return {name,rank};
+    };
+    const apply=(row,evidence)=>{
+      if (result[row.id] && (result[row.id].name || result[row.id].role!=='질의자')) return;
+      result[row.id]={name:row.name,role:'의원',confidence:'low',basis:'continuous-plate-opinion',
+        method:'반복된 의원 명패와 본인 의견·예산 비교 문맥 일치 (추정)',evidence};
+    };
+    const recent=[];
+    for (const {id,cue} of ordered) {
+      const words=textOf(cue).replace(/\s/g,'');
+      const amounts=words.match(/\d[\d,.]*(?:천|백|십)?(?:억|만|천원|원)/gu)||[];
+      const concern=/(?:안타깝|아쉽|유감|우려|걱정)/u.test(words) && /제가|저는|본의원/u.test(words) &&
+        (businessIssue.test(words) || /재단|기관|상권|주민|복지|기금/u.test(words));
+      if ((!amounts.length && !concern) || !eligible(cue) || !registeredStaffText(cue) || !cleanPersonalMemberCue(cue) ||
+          (result[id] && (result[id].name || result[id].role!=='질의자')) || gapTouches(cue,cue,gaps) ||
+          TURN_CHAIR_RE.test(words) || words.match(TURN_ANSWER_RE) || amountReply.test(words) ||
+          /[?？]|님|저희|답변|보고드|말씀하신|지적하신|인용|대독|대행|위원장|이상입니다|(?:^|[.。!！])(?:네|예)[,，.。]|(?:집행|편성|확보|반영|검토|운영)(?:했|하겠|하였|하고있)/u.test(words) ||
+          meeting.members.some(m=>words.includes(m))) { recent.length=0; continue; }
+      const at=captureTime(cue.observedAt),end=at+1000*(number(cue,'end')-number(cue,'start'));
+      if (!(end>at) || stops.some(t=>t>=at && t<end)) { recent.length=0; continue; }
+      plates??=personalPlateIndex(observations)?.plates || [];
+      const seen=coveredPersonalPlates(plates,at,end),changes=cuts.filter(t=>t>=at && t<end);
+      const judgment=amounts.length && /저는|제가|본의원/u.test(words) &&
+        /(?:어떻게|왜|얼마나|무엇|가능|충분|부족|어렵)/u.test(words) &&
+        /(?:라고|다고)(?:봅니다|보거든요|생각)|제(?:의견|생각)/u.test(words);
+      if (changes.length) {
+        recent.length=0;
+        const cut=changes[0];
+        if (!judgment || changes.length!==1 || !seen.some(p=>p.time<cut) || !seen.some(p=>p.time>=cut) ||
+            [...cuts,...stops].some(t=>t>=at-6500 && t<at)) continue;
+        const before=coveredPersonalPlates(plates,at-6500,cut),after=coveredPersonalPlates(plates,cut,end);
+        if (cut-before.at(-1).time>6500 || after[0].time-cut>6500 || end-after.at(-1).time>6500 ||
+            gaps.some(g=>captureTime(g?.end)>before[0].time && captureTime(g?.start)<at)) continue;
+        const left=consistent(before,true),right=consistent(after,false);
+        if (left && right && left.name===right.name) apply({id,...right},[id]);
+        continue;
+      }
+      const view=seen.length && consistent(seen,seen[0].split);
+      if (!view || seen[0].time-at>6500 || end-seen.at(-1).time>6500) { recent.length=0; continue; }
+      const row={id,cue,words,amounts,...view};
+      if (!view.rank) {
+        recent.length=0;
+        if (concern || judgment) apply(row,[id]);
+        continue;
+      }
+      const prev=recent.at(-1);
+      if (prev && (prev.name!==view.name || prev.rank!==view.rank || !adjacent(prev.cue,cue,gaps,1,0.1) ||
+          !prev.amounts.some(amount=>amounts.includes(amount)) ||
+          !consistent(coveredPersonalPlates(plates,prev.at,end),true) ||
+          [...cuts,...stops].some(t=>t>=prev.at && t<at))) recent.length=0;
+      recent.push({...row,at});
+      if (recent.length>3) recent.shift();
+      const alternative=/(?:되면|하면|한다면|이라면|라도)/u.test(words) &&
+        /(?:얼마나|어떻게|될까|어떨까)/u.test(words) && /생각(?:을|이)?(?:좀)?(?:합|해|했|듭)/u.test(words);
+      if ((!alternative && !judgment) || seen.at(-1).time-seen[0].time<10000) continue;
+      apply(row,[id]);
+      if (!alternative || recent.length<2 || !/(?:대신|안하고|말고|줄여|돌려|바꿔)/u.test(prev.words)) continue;
+      apply(prev,[prev.id,id]);
+      const lead=recent.at(-3);
+      if (lead && end-lead.at<=42000 && /(?:알고있|알기로|봤습|파악했)/u.test(lead.words) &&
+          measureSubject.test(lead.words) && lead.amounts.some(amount=>amounts.includes(amount))) apply(lead,[lead.id,prev.id,id]);
+    }
+  }
+  function corroboratedFloor(meeting,cues,observations,gaps,result) {
+    if (!/위원회/u.test(clean(meeting.title)) || !Array.isArray(meeting.members) || !Array.isArray(observations)) return;
+    const ordered=orderedCues(cues);
+    if (new Set(ordered.map(row=>row.id)).size!==cues.length) return;
+    const cuts=[],stops=[];
+    for (const row of observations) if (row?.personalPlate && (row.sceneCut || row.interrupted)) {
+      (row.sceneCut ? cuts : stops).push(captureTime(row.capturedAt));
+    }
+    let plates;
+    const eligible=c=>c.capture==='player' && !c.speakerConfirmed && !c.speaker?.confirmed && c.source!=='minutes_aligned' &&
+      !c.provisional && c.stage!=='draft' && !c.audioContinuation && !uncertain(c) &&
+      !c.flags?.some(f=>acousticBadFlags.has(f) || f==='mixed_speaker' || f==='multi_speaker');
+    if (observations.length) observedOpinions(meeting,ordered,observations,gaps,result,eligible,cuts,stops);
+    const compact=s=>clean(s).replace(/\s/g,'');
+    function memberSpeech(c,first) {
+      if (!eligible(c) || !cleanPersonalMemberCue(c)) return false;
+      const text=textOf(c),words=compact(text),raw=compact(c.rawText);
+      if (words!==raw && words!==raw.replace(/(국장|과장|실장|팀장)인께/gu,'$1님께')) return false;
+      if (first && /^(?:(?:네|예|먼저)[,，.。]*)?(?:위원장님[,，.。]*)?(?:발언기회를?주셔서)?(?:감사합니다|고맙습니다)[.。!！]?$/u.test(words)) return true;
+      if (visualMixed.test(text) || personalOtherIntro.test(text) || text.match(TURN_ANSWER_RE) ||
+          TURN_CHAIR_RE.test(text) || TURN_MEMBER_CLOSING_RE.test(text) || ANSWER_TO_OTHER.test(text) ||
+          meeting.members.some(m=>words.includes(m)) ||
+          /(?:위원|의원)님|의장님|위원장님|저희|보고드|답변드|발언하시|수고하셨|고생하셨|알겠습니다|맞습니다|그렇습니다|아닙니다|하셨습니다|(?:라고|다고)(?:말씀|요청)|조치하겠|검토하겠|[?？](?:네|예)[,，.。]/u.test(words)) return false;
+      const request=/(?:부탁|질문|질의|문의|요청|건의|제안|당부)(?:을|를)?(?:좀)?(?:드리|드릴|드립니다|하겠|합니다)|여쭤|여쭙|묻고싶|질문이있|바랍니다|주(?:십시오|세요|시죠|시기바랍니다|셨으면)|(?:제|한)말씀(?:만)?드리/u;
+      const opinion=/의견(?:을|이|입니다)|(?:라고|다고|다는)(?:생각|봅니다)|제생각|제가(?:보기|생각)|아쉽|우려|(?:찬성|반대)합니다/u;
+      return request.test(words) || opinion.test(words) || personalQuestionEnding(words) ||
+        /(?:어떻게|왜|어떤|어디|누구|언제|얼마|무엇)[^.!?。！？]{0,32}(?:죠|거예요|건지요|신지요)[?？.。]?$/u.test(words) ||
+        (first && /^(?:(?:네|예|먼저)[,，.。]*)?[가-힣]{0,8}(?:과장|국장|실장|팀장)님[,，.。!！]?$/u.test(words));
+    }
+    for (const [i,{id,cue}] of ordered.entries()) {
+      const displayed=compact(cue.text),call=floorInstruction.exec(displayed);
+      if (!call || !eligible(cue) || gapTouches(cue,cue,gaps)) continue;
+      const raw=compact(cue.rawText),heard=floorInstruction.exec(raw);
+      if (!heard || raw.replace(heard[1],call[1])!==displayed) continue;
+      const name=matchRosterMember(heard[1],meeting,{allowSurname:false,strictOnly:true});
+      if (!name || (call[1]!==heard[1] && call[1]!==name)) continue;
+      const start=captureTime(cue.observedAt);
+      if (!Number.isFinite(start) || (result[id] && result[id].role!=='의사진행자')) continue;
+      // The complete direction identifies the chair's role, not any person.
+      result[id]={name:'',role:'의사진행자',confidence:'medium',basis:'chair-floor-call',
+        method:'위원회 명부와 발언 순서 지시 대조',evidence:[id]};
+      plates??=personalPlateIndex(observations)?.plates || [];
+      let from=start,previous=cue,lastPlate;
+      for (let j=i+1;j<ordered.length;j++) {
+        const {id:next,cue:c}=ordered[j],first=j===i+1,known=result[next];
+        if ((known && known.role!=='질의자' && !(known.name===name && known.method?.startsWith('위원장 호명'))) ||
+            !adjacent(previous,c,gaps,first?4:2,0.1) || !memberSpeech(c,first)) break;
+        const at=captureTime(c.observedAt),end=at+1000*(number(c,'end')-number(c,'start'));
+        if (!(end>at) || stops.some(t=>t>=from && t<end)) break;
+        const changes=cuts.filter(t=>t>=from && t<end);
+        if (changes.length && (!first || changes.length>1 || changes[0]>at+6500)) break;
+        // Require the called name in the actual utterance and after the switch.
+        // Multiple executive titles alongside the member are not competing names.
+        const seen=coveredPersonalPlates(plates,first?at:from,end);
+        const own=seen.filter(p=>p.time>=Math.max(at,changes[0]??at) && p.members[0]===name);
+        if (!own.length || (lastPlate && own[0].time-lastPlate>7500) || seen.some(p=>p.conflictingMatch ||
+            p.members.length>1 || (p.hasMember && p.members[0]!==name) ||
+            p.roles.some(role=>!['위원','의원'].includes(role) && !captionRank(role)))) break;
+        result[next]={name,role:'의원',confidence:'low',basis:'called-plate-question',
+          method:'직전 호명·현재 의원 명패와 본인 발언 문맥 일치 (추정)',evidence:[id,next]};
+        previous=c;
+        lastPlate=own.at(-1).time;
+        from=end;
+      }
+    }
+  }
+
   function attribute(meeting,cues,observations=[],gaps=[],officeContext) {
     return attributeWithState(meeting,cues,observations,gaps,officeContext).result;
   }
@@ -2844,6 +3022,9 @@
     const listRanks=meeting?.staffLabelsOnly===true && Array.isArray(cues)
       ? officeAnnouncements(cues,observations,Array.isArray(gaps)?gaps:[],officeContext) : null;
     const out=sceneAttribution(meeting,cues,observations,gaps,listRanks);
+    if (meeting?.staffLabelsOnly===true && Array.isArray(cues)) {
+      corroboratedFloor(officesOnly(meeting),cues,observations,Array.isArray(gaps)?gaps:[],out.result);
+    }
     // Apply rank labels after all scene-local decisions. These labels are
     // never used as input to another speaker decision, including the next cue.
     if (listRanks?.size) {
@@ -3066,5 +3247,5 @@
           Number(sourcePosition.slice('position='.length))>maxSeconds))) return '';
     return page+'?pk_vod_no='+vodId+'&position='+Math.floor(position);
   }
-  return Object.freeze({attribute,summarizeTurnState,captionSpeaker,displayCandidate,guardSpeakerRows,acousticProof,podiumProof,registeredVodHref,policyVersion:policy.version});
+  return Object.freeze({attribute,isFloorCall,summarizeTurnState,captionSpeaker,displayCandidate,guardSpeakerRows,acousticProof,podiumProof,registeredVodHref,policyVersion:policy.version});
 });

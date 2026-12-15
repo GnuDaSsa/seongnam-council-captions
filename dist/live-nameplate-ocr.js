@@ -157,6 +157,9 @@
   }
 
   function splitBorder(context,width,height) {
+    return !!splitLayout(context,width,height);
+  }
+  function splitLayout(context,width,height) {
     const middle=Math.round(width/2), top=Math.round(height*0.13), length=Math.round(height*0.64);
     const pixels=context.getImageData(middle-5,top,11,length).data;
     for (let x=3;x<=7;x++) {
@@ -166,12 +169,11 @@
         const white=pixels[idx]>=218 && pixels[idx+1]>=218 && pixels[idx+2]>=218;
         if (white && pixels[idx]>Math.min(pixels[left],pixels[right])+25) hits++;
       }
-      if (hits>=Math.ceil(length/3)*0.76) return true;
+      if (hits>=Math.ceil(length/3)*0.76) return 'center';
     }
-    // The wide committee view has a cyan separator near 65% of the image
-    // and a dark blue frame on both sides. A single vertical edge inside
-    // the room, or an all-blue screen, must not count as a split.
-    if (width<320 || height<180) return false;
+    // A framed broadcast puts the close desk on either side. The narrow
+    // seam is cyan or dark blue depending on the underlying title graphic.
+    if (width<320 || height<180) return '';
     const y0=Math.round(height*.17), n=Math.round(height*.60);
     const ratio=(fraction,test)=>{
       const strip=context.getImageData(Math.round(width*fraction),y0,1,n).data;
@@ -181,9 +183,13 @@
     };
     const cyan=(r,g,b)=>g>125 && g>r+80 && b>r+100 && b>=g-8;
     const blue=(r,g,b)=>b>r+45 && b>g+14;
-    return (ratio(.650,cyan)>=.70 || ratio(.652,cyan)>=.70) &&
-      ratio(.635,cyan)<.30 && ratio(.674,cyan)<.30 &&
-      ratio(.02,blue)>=.75 && ratio(.98,blue)>=.75;
+    if (ratio(.02,blue)<.75 || ratio(.98,blue)<.75) return '';
+    const colored=(r,g,b)=>blue(r,g,b)||cyan(r,g,b);
+    for (const [side,center] of [['left',.346],['right',.654]]) {
+      const line=[-.003,0,.003].filter(off=>ratio(center+off,colored)>=.70);
+      if (line.length>=2 && ratio(center-.018,colored)<.30 && ratio(center+.018,colored)<.30) return side;
+    }
+    return '';
   }
 
   // Find light lettering surrounded by a dark desk sign. Only the lower part
@@ -298,7 +304,13 @@
 
   // Examine every sign once before retrying an uncertain reading. Keep the
   // previous ceiling of 9 (single) or 13 (split) recognitions per frame.
-  async function readPlates(meeting,boxes,divided,capturedAt,recognize) {
+  async function readPlates(meeting,boxes,divided,capturedAt,recognize,layout='') {
+    const framed=divided && (layout==='left' || layout==='right');
+    if (framed) {
+      // The lower blue band contains a civic slogan, never a desk sign.
+      const divider=layout==='left' ? .346 : .654;
+      boxes=boxes.filter(([x,y,w])=>y<.81 && !(x<divider && x+w>divider));
+    }
     const fallback=divided ? splitRegions : [...singleRegions,...splitRegions.slice(0,4)];
     const readings=[], pending=[];
     let sign;
@@ -344,6 +356,33 @@
       const seen=observation(meeting,readings.slice(offset).filter(r=>r.confidence>=68),divided,capturedAt);
       if (!seen.matchedMembers.length && !seen.roles.length) pending.push(box);
     }
+    if (framed) {
+      const left=layout==='left';
+      const close=boxes.filter(([x,y,w,h])=>(left ? x+w<.35 : x>.65) &&
+        y>.63 && h>.025 && w>h*1.55 && w<h*3.8);
+      for (const box of close) {
+        if (!pending.includes(box)) continue;
+        // A reflective cup can extend a connected component on the outer
+        // edge. Anchor the tight crop on the unobscured side of the sign.
+        const [x,y,w,h]=box;
+        sign=boxes.indexOf(box);
+        const l=left ? x+w-h*1.78 : x-h*.14;
+        if (!await read([l,y,h*1.92,h*.96,left ? 5 : -5,130])) return current();
+        const known=observation(meeting,readings.filter(r=>r.confidence>=68),true,capturedAt);
+        if (!known.matchedMembers.length &&
+            !await read([l-h*.16,y-h*.08,h*2.25,h*1.02,left ? 8 : -8,105])) return current();
+      }
+      // Only try the two title strips in the wide pane of the branded
+      // layout. Text in an office crop cannot contribute a member identity.
+      const titles=left ? [[.619,.593,.049,.038,0,105],[.8075,.596,.039,.031,-3,110]] :
+        [[.150,.593,.049,.038,0,105],[.3385,.596,.039,.031,-3,110]];
+      for (const area of titles) {
+        if (!await read(area,false)) return current();
+        const index=readings.length-1;
+        if (!officeRoles.includes(officeLabel(readings[index].text))) readings[index]={text:'',confidence:0};
+      }
+      if (current().matchedMembers.length===1 && current().roles.length) return current();
+    }
     if (divided && boxes.some(([x])=>x>.5) && !boxes.some(([x])=>x<.5)) {
       // Two widely spaced office characters need not form one connected region.
       if (!await read([307/1080,543/608,145/1080,45/608,0,145],false)) return current();
@@ -365,6 +404,19 @@
       if (angled.length && !boxes.some(([x])=>x>=.5) &&
           !await read([.79,.883,.156,.1,0,180],false)) return current();
       if (angled.length && complete()) return current();
+    }
+    // When the bottom of an angled plaque is cropped by the feed, allow
+    // space above the letters, keeping the lower strokes at the frame edge.
+    for (const box of pending) {
+      const [x,y,w,h,angle]=box;
+      if (y+h<.99 || Math.abs(angle)>9 || w<h*1.45 || w>h*2.7) continue;
+      sign=boxes.indexOf(box);
+      const a=angle<0 ? -5 : 5;
+      const top=y-.009;
+      const narrow=[x,top,w,1-top,a,125];
+      const wide=[Math.max(0,x-w*.06),top,w*1.12,1-top,a,105,.92];
+      if (!await read(divided ? wide : narrow) || complete()) return current();
+      if (!await read(divided ? narrow : [wide[0],top,wide[2],1-top,a,155]) || complete()) return current();
     }
     // Near the lower frame edge try a wider stroke mask. At ordinary desks,
     // isolate glare first, then allow for faint strokes and perspective.
@@ -516,14 +568,14 @@
         canvas.height=Math.round(video.videoHeight*canvas.width/video.videoWidth);
         const capturedAt=new Date(startedAt).toISOString();
         context.drawImage(video,0,0,canvas.width,canvas.height);
-        const divided=splitBorder(context,canvas.width,canvas.height);
+        const layout=splitLayout(context,canvas.width,canvas.height),divided=!!layout;
         const boxes=detectPlates(context.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height);
         const result=await readPlates(meeting,boxes,divided,capturedAt,async region=>{
           if (stopped || scene!==epoch || video.seeking || root.document.hidden) return null;
           cropFrame(canvas,region,crop,prepared);
           const {data}=await worker.recognize(crop);
           return {text:data?.text,confidence:data?.confidence};
-        });
+        },layout);
         if (!stopped && scene===epoch && !video.seeking && !root.document.hidden && video.currentTime>=frameTime) {
           // OCR completes asynchronously, so expose the video time of the sampled frame.
           onObservation({...result,mediaTime:frameTime});
@@ -559,5 +611,5 @@
     return stop;
   }
 
-  return {observe,observation,splitBorder,detectPlates,plateRegions,readPlates,sceneChanged};
+  return {observe,observation,splitBorder,detectPlates,plateRegions,readPlates,sceneChanged,splitLayout};
 });

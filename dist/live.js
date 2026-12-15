@@ -731,16 +731,57 @@
         row?.sceneCut && Date.parse(row.capturedAt)<changedAt);
       const since=previousCut ? Date.parse(previousCut.capturedAt) : -Infinity;
       const editable=cue=>!previousCut || Date.parse(cue.observedAt)>=since;
-      const relevant=previousCut ? personalRecord.nameplates.filter(row=>Date.parse(row.capturedAt)>=since) : personalRecord.nameplates;
+      // The director often switches seats before the chair finishes the
+      // invitation. Keep just that utterance and at most the opening response
+      // as inputs. They cannot move a speaker across a cut on their own.
+      let floorStart=since;
+      const priorFloor=new Set();
+      if (previousCut && window.CouncilLiveSpeaker.isFloorCall) {
+        const idx=localCues.findLastIndex(cue=>Date.parse(cue.observedAt)<since);
+        const endsAt=cue=>Date.parse(cue.observedAt)+1000*(cue.end-cue.start);
+        const canUse=cue=>cue?.capture==='player' && !provisional(cue) && !rejected(cue);
+        const last=localCues[idx];
+        const opening=canUse(last) && endsAt(last)>since && !window.CouncilLiveSpeaker.isFloorCall(last.text);
+        const call=opening ? localCues[idx-1] : last;
+        if (canUse(call) && window.CouncilLiveSpeaker.isFloorCall(call.text) &&
+            since-endsAt(call)<=11000 && (!opening || since-Date.parse(last.observedAt)<=6500)) {
+          priorFloor.add(call);
+          if (opening) priorFloor.add(last);
+          floorStart=Date.parse(call.observedAt);
+        }
+      }
+      // A wide two-pane shot sometimes becomes a close-up mid-sentence.
+      // Supply both views only when the sign on each side independently
+      // identifies the same member. Keep the cut and every interruption.
+      if (previousCut && !priorFloor.size) {
+        const plates=personalRecord.nameplates, edge=plates.indexOf(previousCut);
+        const views=[plates[edge-2],plates[edge-1],plates[edge+1],plates[edge+2]];
+        const name=views[0]?.matchedMembers?.[0];
+        if (name && meeting.members?.includes(name) && views[0]?.split && !views[2]?.split &&
+            views.every((p,i)=>p && !p.sceneCut && !p.interrupted && p.split===(i<2) &&
+              p.matchedMembers?.length===1 && p.matchedMembers[0]===name && (i<2 || usableNameplate(p)) &&
+              Math.abs(Date.parse(p.capturedAt)-since)<12000)) {
+          const preceding=plates.slice(0,edge).findLast(row=>row.sceneCut || row.interrupted);
+          const limit=Math.max(since-50000,preceding ? Date.parse(preceding.capturedAt) : -Infinity);
+          for (const cue of localCues) {
+            const at=Date.parse(cue.observedAt);
+            if (at<limit || at>=since || provisional(cue) || cue.capture!=='player') continue;
+            priorFloor.add(cue);
+            floorStart=Math.min(floorStart,at);
+          }
+        }
+      }
+      const relevant=previousCut ? personalRecord.nameplates.filter(row=>Date.parse(row.capturedAt)>=floorStart) : personalRecord.nameplates;
       const observations = fillMissing || (!restoreNameplates && capture === 'tab') ? [] : relevant.map(row=>{
         const usable = usableNameplate(row);
         return {capturedAt:row.capturedAt,matchedMembers:usable ? row.matchedMembers : [],boundary:!usable,
           personalPlate:true,roles:row.roles,split:row.split,hasMember:!!row.matchedMembers?.length,
           visibleMembers:row.matchedMembers,interrupted:row.interrupted===true,sceneCut:row.sceneCut===true};
       });
-      const sourceCues = localCues.filter(cue=>editable(cue) && !provisional(cue) && (!fillMissing || recorded(cue)) &&
+      const currentCues = localCues.filter(cue=>editable(cue) && !provisional(cue) && (!fillMissing || recorded(cue)) &&
         (!restoreNameplates || cue.capture === 'player'));
-      const officeContext=previousCut ? officeListContext(sourceCues,since) || {} : {};
+      const officeContext=previousCut ? officeListContext(currentCues,since) || {} : {};
+      const sourceCues=priorFloor.size ? [...priorFloor,...currentCues] : currentCues;
       officeContext.confirmed=cue=>!!window.CouncilLiveMinutes?.personalSpeaker?.(personalKey,cue);
       const candidates = window.CouncilLiveSpeaker.attribute({...meeting,staffLabelsOnly:true}, sourceCues, observations, personalRecord.gaps,officeContext);
       if (!candidates || typeof candidates !== 'object' || Array.isArray(candidates)) return;
@@ -774,7 +815,9 @@
           if (window.CouncilLiveMinutes?.personalSpeaker?.(personalKey,cue)) return cue;
           // Older tabs can have the paired plates but no speaker or just
           // "질의자". Recompute each supported question, never carry to replies.
-          if (candidate?.basis==='split-plate-question' && meeting.members?.includes(candidate.name) &&
+          if (candidate?.basis==='chair-floor-call' && (!hasSpeaker(cue) || fromSplitNameplate(cue.speaker) ||
+              cue.speaker?.role==='질의자')) return {...cue,speaker:candidate};
+          if (['split-plate-question','called-plate-question','continuous-plate-opinion'].includes(candidate?.basis) && meeting.members?.includes(candidate.name) &&
               (!hasSpeaker(cue) || (!cue.speaker.name && cue.speaker.role==='질의자') ||
                (cue.speaker.name===candidate.name && fromSplitNameplate(cue.speaker)))) {
             return {...cue,speaker:candidate};
@@ -800,8 +843,10 @@
         if (filled.some((cue,index)=>cue!==localCues[index])) localCues = filled;
       } else {
         localCues = localCues.map(cue=>{
-          if (confirmed(cue) || !editable(cue)) return cue;
+          if (confirmed(cue) || (!editable(cue) && !priorFloor.has(cue))) return cue;
           const speaker=!provisional(cue) && Object.hasOwn(candidates,cue.id) ? candidates[cue.id] : undefined;
+          if (!editable(cue) && !['chair-floor-call','called-plate-question','continuous-plate-opinion'].includes(speaker?.basis) &&
+              cue.speaker?.basis!=='called-plate-question') return cue;
           return JSON.stringify(speaker)===JSON.stringify(cue.speaker) ? cue : {...cue,speaker};
         });
       }

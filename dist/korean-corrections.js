@@ -119,6 +119,7 @@
   function correctHearingTerms(text, options) {
     if (spellingDiscussion.test(text) || /["'‘’“”「」『』]|인용/u.test(text)) return text;
     let value=text
+      .replace(/(?<![가-힣])(국장|과장|실장|팀장)인께(?=[ \t]+[^.!?。！？\r\n]{0,20}(?:(?:부탁|질문|질의|요청|건의)(?:을|를)?[ \t]*드(?:리|릴|립)|여쭤|여쭙))/gu,'$1님께')
       .replace(/((?:의원|위원)님?[,， \t]+)(?:(?:의원|위원)[,， \t]+)?지리(?=하십시오(?:[.。!！]|$)|해[ \t]*주(?:십시오|시기[ \t]+바랍니다)(?:[.。!！]|$))/gu,'$1질의')
       .replace(/(이상으로[ \t]+)지리(?=를[ \t]+마치겠습니다(?:[.。!！]|$))/gu,'$1질의')
       .replace(/(?<![가-힣])정해(?=를[ \t]+선포(?:합니다|하겠습니다)(?:[.。!！]|$))/gu,'정회')
@@ -135,6 +136,8 @@
     // event name. A standalone probable acronym is insufficient evidence.
     if (/\bU\.?[ \t]*N\.?[ \t]*포럼/u.test(value))
       value=value.replace(/(\bU\.?[ \t]*N\.?[ \t]*)프로농(?=[ \t]+(?:예산|개최))/gu,'$1포럼');
+    if (options?.innovationBureau) value=value.replace(/(?<![\p{L}\p{N}])AI역신국(?=[ \t]+소관[ \t]+(?:예산|심사|업무))/gu,'AI혁신국');
+    if (options?.marketFoundation) value=value.replace(/(?<![가-힣])((?:성남시?)?상권)할성화재단(?=(?:의|은|이|을|에서|에|과|도)?(?:$|[ \t.,!?。！？]))/gu,'$1활성화재단');
     if (options?.industryAgenda) value=value.replace(/(?<![가-힣])택가트(?=[ \t]+페스티벌)/gu,'테크아트');
     if (options?.budgetReview) {
       value=value
@@ -172,6 +175,8 @@
     const agenda=[meeting?.title,meeting?.body,...(Array.isArray(meeting?.agenda)?meeting.agenda:[])].join(' ').replace(/\s/g,'');
     if (/예산결산특별위원회|추가경정예산안|예산안종합심사/u.test(agenda)) options.budgetReview=true;
     if (/AI혁신국|미래산업과/u.test(agenda)) options.industryAgenda=true;
+    if (agenda.includes('AI혁신국')) options.innovationBureau=true;
+    if (agenda.includes('상권활성화재단')) options.marketFoundation=true;
     if (!Array.isArray(members) || !members.length || !Array.isArray(observations) || !observations.length ||
         cue?.capture === 'tab') return options;
 

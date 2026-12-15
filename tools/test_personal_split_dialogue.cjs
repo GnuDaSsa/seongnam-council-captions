@@ -108,3 +108,75 @@ test('an established split name never licenses an indirect survey, answer, mixed
     assert.notEqual(out.other?.name,'남가람',text);
   }
 });
+
+test('a clear quantity, comparison or amount check can use the first pair after a cut',()=>{
+  const obs=[cut(13.75),plate(13.9,'남가람',['본부장']),plate(19.1,'남가람',['본부장'])];
+  for(const text of ['복지재단의 연간 예산이 어느 정도 되죠?', '대상 인원은 몇 명인가요?', '올해 지원하는 곳이 모두 몇 개소입니까?',
+    '작년보다 사업비가 늘어난 게 맞습니까?', '전체 운영비가 22억 원이 맞죠?', '작년 대비 집행률이 더 낮아졌나요?']) {
+    const row=cue('q',13.76,19.46,text,{flags:['number']});
+    const out=run(obs,[row]);
+    assert.equal(out.q?.name,'남가람',text);
+    assert.equal(out.q?.basis,'split-plate-question');
+    assert.ok(!run(obs.slice(0,2),[row]).q?.name);
+  }
+  for(const text of ['어느 정도죠?', '이쪽이 맞나요?', '다른 의견이 있으십니까?', '저희가 예산이 어느 정도인지 조사했습니다.',
+    '우리 사업비가 22억 원입니다. 22억 맞죠?', '대상자가 몇 명입니까? 25명입니다.', '사업비가 몇 억이냐고 물어봤어요.']) {
+    assert.ok(!run(obs,[cue('q',13.76,19.46,text)]).q?.name,text);
+  }
+});
+
+test('only an unambiguous numeric answer with the same split office can receive that rank',()=>{
+  const observations=regular.map(p=>({...p,roles:['본부장']}));
+  const ask=cue('q',0,6,'전체 사업비는 어느 정도 됩니까?');
+  const response=text=>run(observations,[ask,cue('r',6,19,text,{flags:['number']})]).r;
+  assert.equal(response('금년 사업비는 23억 원입니다.')?.role,'본부장');
+  for(const text of ['금년 사업비가 23억입니다. 23억. 네, 그러면 이번에는 몇 명이죠?', '23억 원입니다. 23억. 네.',
+    '예, 그렇습니다. 그런데 어떤 사업이죠?', '23억 원이 맞나요? 네, 그렇습니다.']) {
+    assert.ok(!response(text)?.name,text);
+    assert.notEqual(response(text)?.role,'본부장',text);
+  }
+});
+
+const solo=t=>({...plate(t,'남가람',[]),split:false,boundary:false,usable:true,matchedMembers:['남가람']});
+const debate=[cue('cost',0,14,'건립비 500억에 매년 35억 원이 들어가는 사업으로 알고 있습니다.'),
+  cue('option',14,26,'매년 35억을 여기에 쓰는 대신 우리 마을에'),
+  cue('opinion',26,39,'운영비 35억을 지원하면 얼마나 도움이 될까 하는 생각을 해 봤습니다.'),
+  cue('across',39,52,'예산 6억으로 어떻게 해결할 수 있겠는가 저는 어렵다고 봅니다.')];
+const debatePlates=[...Array.from({length:9},(_,i)=>plate(.4+i*5.2)),cut(44),solo(44.3),solo(49.5)];
+test('a sustained budget alternative can support the adjacent amount comparison and an independent opinion across a framing change',()=>{
+  const out=run(debatePlates,debate);
+  for (const row of debate) {
+    assert.equal(out[row.id]?.name,'남가람',row.id);
+    assert.equal(out[row.id]?.basis,'continuous-plate-opinion');
+  }
+  const soloLead=cue('lead',0,6,'참 안타깝습니다. 그래서 제가 이 재단에 관해');
+  assert.equal(run([solo(.1),solo(5.3)],[soloLead]).lead?.name,'남가람');
+  assert.ok(!run([solo(.1)],[soloLead]).lead?.name);
+  assert.ok(!run(debatePlates,debate.slice(0,2)).cost?.name);
+  const different=cue('option',14,26,'그런 사업 안 하고 매년 80억을 다른 마을에');
+  assert.ok(!run(debatePlates,[debate[0],different,debate[2]]).cost?.name);
+  const pause=[{...debate[0],end:13.5},debate[1],debate[2]];
+  assert.ok(!run([...debatePlates,plate(13.7,'민나래')],pause).cost?.name);
+  for (const text of ['저희가 35억 원을 편성했습니다.', '올해 예산은 35억입니다. 35억. 네.',
+    '민나래 의원님, 35억으로 하시죠.', '네, 그렇게 하겠습니다.', '저희가 35억을 지원하면 좋겠다고 생각합니다.']) {
+    const rows=[debate[0],cue('option',14,26,text),debate[2]];
+    const labels=run(debatePlates,rows);
+    assert.ok(!labels.cost?.name && !labels.option?.name,text);
+  }
+});
+
+test('a shot switch requires two independent matching observations per side plus personal content',()=>{
+  for(const obs of [debatePlates.slice(0,-1),debatePlates.slice(8),[...debatePlates,cut(43)],
+    [...debatePlates,plate(42,'민나래')],[...debatePlates,{...solo(47),visibleMembers:['민나래']}],
+    [...debatePlates,{...cut(48),sceneCut:false}],debatePlates.map(p=>({...p,split:true})),
+    debatePlates.map(p=>p.split?{...p,roles:['위원장']}:p)]) {
+    assert.ok(!run(obs,debate).across?.name);
+  }
+  assert.ok(!run(debatePlates,debate,[{start:at(43),end:at(43.5)}]).across?.name);
+  assert.ok(!run(debatePlates,debate,[{start:at(37),end:at(38)}]).across?.name);
+  for (const text of ['제가 예산 6억을 집행했습니다.', '예산이 얼마죠? 네, 6억입니다.',
+    '우리 예산이 6억입니다. 어떻게 하셨죠?', '저희가 예산 6억을 확보하기는 어렵다고 생각합니다.',
+    '내년 사업비에는 6억을 반영할 예정입니다.']) {
+    assert.ok(!run(debatePlates,[cue('across',39,52,text)]).across?.name,text);
+  }
+});

@@ -366,3 +366,65 @@ test('a second desk, an ambiguous crop or a staff name cannot force a split spea
   const staff=await read({...meeting,staffRoster:[{name:'김선임',role:'과장'}]},'과장');
   assert.deepEqual(staff.matchedMembers,[]);
 });
+
+test('blue framed camera supports either side for a single member, without treating a blue field or the studio wall as a seam',()=>{
+  const {splitLayout}=require('../dist/live-nameplate-ocr.js');
+  for(const width of [640,880,1080,1280]){
+    const height=Math.round(width*9/16);
+    function frame(center,rails=true,wide=false){
+      return {getImageData(left,top,w,h){
+        const data=new Uint8ClampedArray(w*h*4);
+        for(let i=0;i<w*h;i++){
+          const x=(left+i%w)/width;
+          const vertical=Math.abs(x-center)<(wide?.04:.0042);
+          const blue=vertical || (rails && (x<.04 || x>.96));
+          data.set(blue?[4,85,155,255]:[156,140,130,255],i*4);
+        }
+        return {data};
+      }};
+    }
+    assert.equal(splitLayout(frame(.346),width,height),'left');
+    assert.equal(splitLayout(frame(.653),width,height),'right');
+    assert.equal(splitBorder(frame(.346),width,height),true);
+    assert.equal(splitBorder(frame(.346,false),width,height),false);
+    assert.equal(splitBorder(frame(.346,true,true),width,height),false);
+    assert.equal(splitBorder(frame(.30),width,height),false);
+  }
+});
+test('framed split keeps out the lower slogan and rechecks the visible desk and two office titles',async()=>{
+  const {readPlates}=require('../dist/live-nameplate-ocr.js');
+  const boxes=[[.28,.87,.21,.06,-3,150],[.166,.7636,.1273,.0485,0,150],[.848,.667,.102,.036,1,150]];
+  const calls=[];
+  const result=await readPlates(meeting,boxes,true,capturedAt,async ([x,y,w,h,a,t])=>{
+    calls.push([x,y]);
+    if(y>.83) return reading('정연화',99);
+    if(x>.19 && x<.22 && y>.74 && y<.77 && a>=4 && t<=145) return reading('김선임',88);
+    if(y>.57 && y<.61 && x>.60 && x<.64)return reading('국장');
+    if(y>.57 && y<.61 && x>.79 && x<.84)return reading('과장');
+    return reading('민원 서비스',15);
+  },'left');
+  assert.deepEqual(result.matchedMembers,['김선임']);
+  assert.deepEqual(new Set(result.roles),new Set(['국장','과장']));
+  assert.equal(result.usable,false);
+  assert.ok(!calls.some(([,y])=>y>.83));
+  assert.ok(calls.length<=13);
+});
+
+test('the lower frame edge can recover a clipped three-syllable plaque with existing OCR budget',async()=>{
+  const {readPlates}=require('../dist/live-nameplate-ocr.js');
+  for (const split of [false,true]) {
+    const box=[split?.281:.533,.934,.131,.066,2,150];
+    let calls=0;
+    const result=await readPlates(meeting,split?[box,[.76,.91,.15,.06,0,150]]:[box],split,capturedAt,
+      async ([x,y,w,h,a,t,s])=>{
+        calls++;
+        if(x>.7) return reading('본부장');
+        if (y>=.920 && y<.929 && a>=4 && t<=130 && (split?s<1:w<=.132)) return reading('정연화',86);
+        return reading('',0);
+      });
+    assert.deepEqual(result.matchedMembers,['정연화']);
+    assert.equal(result.usable,!split);
+    assert.deepEqual(result.roles,split?['본부장']:[]);
+    assert.ok(calls<=(split?13:9));
+  }
+});

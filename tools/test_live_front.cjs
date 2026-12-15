@@ -1004,6 +1004,38 @@ async function run() {
     utter(7,'안녕하십니까? 기업육성팀장 나여름입니다.');
     assert.equal(latestCaptionSpeaker(),'팀장','a new greeting can establish a fresh title');
   }
+  {
+    // Audio may arrive after the shot change, or before the matching sign.
+    const m={...official,id:'2995',title:'지역사업특별위원회',members:['남가람','민나래'],
+      officialPage:'https://cast.sncouncil.go.kr/live/flashPlayer.jsp?live_no=2995'};
+    let reader;
+    context.window.CouncilLiveNameplates={observe(options){reader=options;return ()=>{};}};
+    context.window.CouncilLiveSpeaker=require('../dist/live-speaker.js');
+    scheduleData={...scheduleData,meetings:[...scheduleData.meetings,m]};
+    await refresh();chooseCommittee(m.id);player.handlers.playing();
+    const origin=Date.now()-26000;
+    const utter=(part,start,end,text)=>active.onCue({id:'vote-turn-'+part,start,end,
+      observedAt:origin+start*1000,text,rawText:text,flags:part==='floor'?['name']:[]});
+    const observation=(s,data)=>reader.onObservation({capturedAt:new Date(origin+s*1000).toISOString(),
+      split:true,usable:false,matchedMembers:[],roles:[],...data});
+    const labels=()=>el('live-captions').children.map(r=>r.children[1].children[0].textContent);
+    utter('close',0,6,'알겠습니다. 이상입니다. 수고하셨습니다.');
+    observation(11.5,{sceneCut:true,split:false});
+    utter('floor',6,12,'다른 의원님, 남가란 의원님 질의해 주십시오.');
+    utter('ask',12,19,'의원은 그냥 국장님께 한 가지 부탁드리겠습니다.');
+    assert.doesNotMatch(labels()[2],/남가람/,'no prior name without fresh visual corroboration');
+    observation(13,{matchedMembers:['남가람'],roles:['국장','과장']});
+    assert.match(labels()[1],/의사진행자/,'the caller speaks, not the person being invited');
+    assert.match(labels()[2],/남가람 의원 · 추정/,'late confirmation must reach the question after a cut in the invitation');
+    observation(18.2,{matchedMembers:['남가람'],roles:['국장','과장']});
+    utter('answer',19,24,'네, 저희가 현장을 확인해서 별도로 보고드리겠습니다.');
+    assert.doesNotMatch(labels()[3],/남가람/,'an answer on the same shot is independent');
+    el('live-save').onclick();
+    assert.equal(context.exported.speechRows[1].speaker,'의사진행자');
+    assert.equal(context.exported.speechRows[2].speaker,'남가람 의원');
+    assert.doesNotMatch(context.exported.speechRows[3].speaker,/남가람/);
+    assert.match(context.exported.segments[1].text,/남가란/,'the original caption remains available');
+  }
   console.log('PASS: player and tab speaker attribution, roster refresh, shared archive, name cleanup, verified OCR, raw evidence, manual minutes edits and exports');
 }
 run().catch(error=>{console.error(error);process.exitCode=1});

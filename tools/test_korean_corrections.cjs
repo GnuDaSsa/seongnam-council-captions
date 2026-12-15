@@ -318,3 +318,21 @@ for (const untouched of ['자연 지리를 설명드린 겁니다.', '토지 지
   }
   for(const text of ['미래산업가가 왜 필요하죠?', '사감 요청하겠습니다.', '개수조정할 때는 누구입니까?'])assert.equal(result(text),text);
 }
+
+{
+  const options=correction.meetingOptions({agenda:['AI혁신국', '성남시상권활성화재단']});
+  for (const [raw,expected] of [
+    ['의원은 그냥 국장인께 뭐 하나 부탁드리겠습니다.', '의원은 그냥 국장님께 뭐 하나 부탁드리겠습니다.'],
+    ['과장인께 한 가지 여쭤보겠습니다.', '과장님께 한 가지 여쭤보겠습니다.'],
+    ['이상으로 AI역신국 소관 심사를 모두 마치겠습니다.', '이상으로 AI혁신국 소관 심사를 모두 마치겠습니다.'],
+    ['제가 여기 상권할성화재단', '제가 여기 상권활성화재단'],
+    ['성남시상권할성화재단의 예산', '성남시상권활성화재단의 예산']
+  ]) {
+    assert.equal(correction.correct(raw,options).text,expected);
+    assert.equal(correction.correct(expected,options).changed,false);
+  }
+  for (const raw of ['“과장인께 부탁드립니다.”', '국장인께 부탁드립니다라는 표기', '팀장인께 전달했습니다.',
+    '극장인께 요청드립니다.', '‘상권할성화재단’', 'AI역신국 소관이라는 오타', '우리 국장인께서도 질문하셨습니다.'])
+    assert.equal(correction.correct(raw,options).text,raw);
+  for (const raw of ['AI역신국 소관 심사', '성남시상권할성화재단의 예산']) assert.equal(result(raw),raw);
+}
