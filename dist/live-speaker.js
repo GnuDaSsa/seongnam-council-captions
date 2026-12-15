@@ -41,7 +41,9 @@
     const duty=compact.match(/(?:직무대행|권한대행|직무대리)$/u)?.[0] || '';
     const title=duty ? compact.slice(0,-duty.length) : compact;
     if (/(?:위원장|의장)$/u.test(title)) return '';
-    const rank=captionRanks.find(rank=>title.endsWith(rank)) || '';
+    // A generic employee in a reference is not a named speaker in an automatic caption.
+    // Keep this out of captionIntro so mentions of employees do not become introductions.
+    const rank=captionRanks.find(rank=>title.endsWith(rank)) || (title.endsWith('직원') ? '직원' : '');
     return rank && duty ? rank+' '+duty : rank;
   }
   function captionSpeaker(candidate) {
@@ -1104,7 +1106,7 @@
     const substance = text.replace(/^(?:네|예|맞습니다|그렇습니다)[,，.\s]+/u,'');
     return (soloIntro || (substance.replace(/[^가-힣\p{N}]/gu,'').length >= 6 && personalReplyCue.test(text))) && personalAnswerEnd.test(text);
   }
-  const captionIntro=new RegExp('^((?:AI)?[가-힣]{0,20}?(?:'+captionRanks.join('|')+')(?:직무대행|권한대행|직무대리)?)(?:[가-힣]{2,4})?입니다(?:[.。!！]|$)','u');
+  const captionIntro=new RegExp('^((?:AI)?[가-힣]{0,20}?(?:'+captionRanks.join('|')+')(?:직무대행|권한대행|직무대리)?)([가-힣]{2,4})?입니다(?:[.。!！]|$)','u');
   function adjacentOfficeRank(meeting,previous,cue,gaps) {
     const text=registeredStaffText(cue);
     if (!previous || !/(?:위원회\s*담당|년\s*\d{1,2}월)/u.test(text)) return '';
@@ -1140,9 +1142,19 @@
         continue;
       }
       if (!mayUseStaff(cue) || result[id]?.name || result[id]?.role==='의사진행자') continue;
-      const words=officeSpeech(text).replace(/^(?:(?:안녕하십니까|안녕하세요|네|예|저는)[,.!?。！？\s]+){0,3}/u,'').replace(/\s/g,'');
-      const intro=!/대신|소개|인용|그분|담당자는|우리|저희|님|^(?:이상은|이것은|이곳은|여기는|다음은|현재는)/u.test(words) && captionIntro.exec(words);
-      const spoken=intro && captionRank(intro[1]);
+      const start=officeSpeech(text).replace(/^(?:(?:안녕하십니까|안녕하세요|네|예|저는)[,.!?。！？\s]+){0,3}/u,'');
+      // Test the sentence before joining split syllables. '국장 소관입니다'
+      // and '과장된 이야기입니다' describe something, not the current speaker.
+      const first=start.split(/[.!?。！？]/u)[0];
+      const narrative=/(?:은|는)\s+|대신|소개|인용|그분|이분|담당자는|우리|저희|님|과장된|^(?:이상은|이것은|이곳은|여기는|다음은|현재는|제가|오늘)/u.test(first);
+      const words=start.replace(/(?<=[가-힣])-(?=[가-힣]입니다)/gu,'').replace(/\s/g,'');
+      const intro=!narrative && captionIntro.exec(words);
+      const description=intro && /^(?:된|소관|보고|중심|자리|업무|의견|설명|관련|권한|소속|담당|책임|사항|요청|말씀|답변|제안|대상|직책)/u.test(intro[2] || '');
+      if ((narrative || description) && /직책 자기소개/u.test(result[id]?.method || '')) {
+        delete result[id];
+        continue;
+      }
+      const spoken=intro && !description && captionRank(intro[1]);
       // '시장' can also mean a market, as in '모란시장입니다'.
       const rank=(spoken && (spoken!=='시장' || /^(?:성남)?시장$/u.test(intro[1])) && spoken) ||
         adjacentOfficeRank(meeting,ordered[index-1]?.cue,cue,gaps);

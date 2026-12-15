@@ -110,3 +110,59 @@ test('acting staff keep their capacity, and references to public markets are not
   assert.equal(run(['부시장 한가름입니다.']).c0?.role,'부시장');
   assert.equal(run(['시장님, 내년에도 이 사업을 추진하십니까?', '네, 그렇습니다.']).c1?.role,'시장');
 });
+
+// A VOD match borrows an utterance from the official record for a personal
+// caption. Only the explicit official record itself retains staff identities.
+test('all known staff titles in the public VOD samples produce office-only personal speaker labels',()=>{
+  const folder=require('node:path').join(__dirname,'../dist/data/vod-transcripts');
+  const titles=new Set();
+  for(const file of require('node:fs').readdirSync(folder).filter(f=>/^\d+\.json$/u.test(f))){
+    const ref=JSON.parse(readFileSync(require('node:path').join(folder,file),'utf8'));
+    for(const turn of ref.turns || []){
+      if (!turn.name || !turn.role || /(?:위원장(?:대리)?|의장|의원|^위원)$/u.test(turn.role)) continue;
+      const candidate={name:turn.name,role:turn.role,officialReference:{vodId:ref.meetingId,cueIds:[turn.id]}};
+      const label=api.captionSpeaker(candidate);
+      assert.equal(label?.name,'',turn.role);
+      assert.equal(label?.roleOnly,true,turn.role);
+      assert.equal(label.officialReference,undefined);
+      if(turn.role.endsWith('직원')) assert.equal(label.role,'직원');
+      const official={...candidate,source:'minutes_aligned'};
+      assert.equal(api.captionSpeaker(official),official);
+      titles.add(turn.role);
+    }
+  }
+  assert.ok(titles.has('세정과직원') && titles.has('의회사무국직원'));
+  assert.equal(run(['이분은 우리 시 신규 직원입니다.']).c0?.roleOnly,undefined);
+});
+
+test('a description, department assignment or an exaggerated claim is not an office introduction',()=>{
+  for (const text of ['그 말씀은 과장된 이야기입니다.', '제가 알기에는 국장 소관입니다.', '오늘 회의는 과장 보고입니다.',
+    '시는 팀장 중심입니다.', '이분은 홍보과장입니다.', '업무를 담당하는 부서는 자원순환과장입니다.', '과장 소관입니다.',
+    '팀장 자리입니다.', '과장된 설명입니다.', '예산과장 업무입니다.', '실장 의견입니다.', '그분은 부시장입니다.']) {
+    assert.ok(!run([text]).c0?.roleOnly,text);
+  }
+  for (const [text,rank] of [['안녕하십니까. 자원순환과장 장미-라입니다.','과장'],
+    ['맑은물관리사업소장입니다.','소장'], ['저는 AI 혁신국장입니다.','국장'],['임시회 전문위원 한가름입니다.','전문위원']]) {
+    const label=run([text]).c0;
+    assert.deepEqual([label?.name,label?.role],['',rank],text);
+  }
+});
+
+test('archive TXT and HWPX share rank-only automatic labels, preserving raw words and withholding risky turns',()=>{
+  const document={getElementById:()=>({addEventListener(){}}),addEventListener(){}};
+  const window={CouncilLiveSpeaker:api};
+  const js=readFileSync(require.resolve('../dist/archive-library.js'),'utf8');
+  vm.runInNewContext(js.replace('function documentLines(meeting, minutes) {','window.documentLines=function(meeting, minutes) {'),{window,document});
+  const time='2026-12-15T00:00:00Z';
+  const lines=window.documentLines({id:'1',scheduledAt:time,lastCapturedAt:time,status:'ended'},{
+    cues:[{speaker:{name:'한가름',role:'미래산업과장'},text:'미래산업과장 한가름입니다.'},
+      {speaker:{role:'국장',roleOnly:true},text:'두 번째 발언'},
+      {speaker:{name:'김가나',role:'의원'},text:'세 번째 발언'},
+      {speaker:{role:'국장',roleOnly:true},flags:['mixed'],text:'네. 답변을.'}]});
+  const heads=lines.filter(v=>v.startsWith('['));
+  assert.match(heads[0],/\] 과장$/u);
+  assert.match(heads[1],/\] 국장$/u);
+  assert.match(heads[2],/\] 김가나 의원 · 자동 추정$/u);
+  assert.match(heads[3],/\] 발언자 미확인$/u);
+  assert.ok(lines.includes('미래산업과장 한가름입니다.'));
+});

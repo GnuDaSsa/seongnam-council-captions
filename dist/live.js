@@ -250,7 +250,10 @@
     } catch (_) { return []; }
   }
   function attributeArchive(archive, cues, observations) {
-    if (archive.speakerAttributionApplied===true) return cues;
+    if (archive.speakerAttributionApplied===true) return cues.map(cue=>{
+      const speaker=automaticSpeaker(cue);
+      return speaker===cue.speaker ? cue : {...cue,speaker};
+    });
     let candidates={};
     try { candidates=window.CouncilLiveSpeaker?.attribute({...meeting,staffLabelsOnly:true},cues,observations,archive.gaps || []) || {}; } catch (_) {}
     return cues.map(cue=>({...cue,speaker:Object.hasOwn(candidates,cue.id) ? candidates[cue.id] : undefined}));
@@ -684,9 +687,34 @@
       if (restoreNameplates) {
         const fromSplitNameplate = speaker => typeof speaker?.method === 'string' &&
           speaker.method.startsWith('분할 화면 명패(10초+)·DB 대조 기반 질의 턴');
+        // A saved automatic floor can predate camera-cut detection. Only revise
+        // it where the saved frames themselves consistently contradict it.
+        const frames=observations.map(row=>({...row,at:Date.parse(row.capturedAt)}))
+          .filter(row=>Number.isFinite(row.at)).sort((a,b)=>a.at-b.at);
+        const differentPlate=(cue,candidate)=>{
+          const old=cue.speaker;
+          if (!old?.name || !old.method || !meeting.members?.includes(old.name) ||
+              !/^(?:의원|위원)$/u.test(old.role) || candidate?.name===old.name ||
+              String(cue.rawText || cue.text).replace(/\s/g,'').includes(old.name)) return false;
+          const start=Date.parse(cue.observedAt),end=start+(cue.end-cue.start)*1000;
+          if (!(end>start) || !frames.length || end<=frames[0].at || start>frames.at(-1).at) return false;
+          const seen=frames.filter(row=>row.at>=start && row.at<end);
+          const other=seen[0]?.visibleMembers?.[0];
+          if (!other || other===old.name || !meeting.members.includes(other) ||
+              seen.length<3 || seen.at(-1).at-seen[0].at<10000) return false;
+          const split=seen[0].split;
+          if (split && candidate?.name!==other) return false;
+          return seen.every(row=>!row.sceneCut && !row.interrupted && row.split===split &&
+            (split || !row.boundary) && row.visibleMembers?.length===1 && row.visibleMembers[0]===other) ? other : '';
+        };
         const refreshed = localCues.map(cue=>{
-          if (cue.capture !== 'player' || provisional(cue) || cue.speakerConfirmed) return cue;
+          if (cue.capture !== 'player' || provisional(cue) || cue.speakerConfirmed || cue.speaker?.confirmed ||
+              cue.source==='minutes_aligned') return cue;
           const candidate = Object.hasOwn(candidates,cue.id) ? candidates[cue.id] : undefined;
+          const other=differentPlate(cue,candidate);
+          if (other && !window.CouncilLiveMinutes?.personalSpeaker?.(personalKey,cue)) {
+            return {...cue,speaker:candidate?.name===other || candidate?.roleOnly ? candidate : undefined};
+          }
           const speaker = fromSplitNameplate(candidate) ? candidate : undefined;
           if ((speaker || fromSplitNameplate(cue.speaker)) && JSON.stringify(speaker) !== JSON.stringify(cue.speaker)) {
             return {...cue,speaker};

@@ -105,8 +105,11 @@
       const flags = cue.flags || [];
       const reviewed = !flags.some(flag => riskFlags.has(flag));
       let who = '발언자 미확인';
-      if (reviewed && cue.speaker?.name) who = [cue.speaker.name, cue.speaker.role].filter(Boolean).join(' ') + ' · 자동 추정';
-      else if (reviewed && cue.speaker?.role) who = cue.speaker.role + ' · 역할 추정';
+      const normalize=window.CouncilLiveSpeaker?.captionSpeaker;
+      const speaker=cue.speakerConfirmed || cue.source==='minutes_aligned' || !normalize ? cue.speaker : normalize(cue.speaker);
+      if (reviewed && speaker?.roleOnly && speaker.role) who = speaker.role;
+      else if (reviewed && speaker?.name) who = [speaker.name, speaker.role].filter(Boolean).join(' ') + ' · 자동 추정';
+      else if (reviewed && speaker?.role) who = speaker.role + ' · 역할 추정';
       const observed = Number.isFinite(Date.parse(cue.observedAt)) ? format(cue.observedAt) : '수집 시각 미확인';
       const range = Number.isFinite(cue.start) && Number.isFinite(cue.end) ?
         ' · 수집 경과 ' + elapsedTime(cue.start) + ' ~ ' + elapsedTime(cue.end) : '';

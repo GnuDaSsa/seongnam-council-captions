@@ -840,6 +840,31 @@ async function run() {
   assert.equal(saved.get(editStorageKey),savedEdit);
   el('live-save').onclick();
   assert.match(context.exported.segments[1].speaker,chairRole);
+  {
+    const afterCut={...cachedDiscussion,id:'2882',scheduledAt:'2020-01-04T00:00:00Z',members:['이군수','안극수']};
+    const afterKey=JSON.stringify([Date.parse(afterCut.scheduledAt),afterCut.title]);
+    const prior={name:'이군수',role:'의원',confidence:'low',method:'앞서 호명한 의원의 질의 추정'};
+    const stamp=seconds=>new Date(Date.parse('2026-12-15T01:00:00Z')+seconds*1000).toISOString();
+    const oldCues=[0,16,32,48,64].map((start,n)=>({...cachedRows[0],id:'old'+n,observedAt:stamp(start),
+      text:'현재 검토 중인 사항입니다.',rawText:'현재 검토 중인 사항입니다.',start,end:start+16,speaker:prior,speakerConfirmed:n===2}));
+    const plates=[1,17,22.2,27.4,33,38.2,43.4,49,54.2,59.4,65,70.2,75.4].map(at=>({
+      capturedAt:stamp(at),matchedMembers:[at===70.2?'이군수':'안극수'],roles:[],split:false,usable:true}));
+    const manualKey='council-personal-minutes:'+afterKey+':old3:meta';
+    saved.set(manualKey,JSON.stringify({speaker:'직접 확인'}));
+    saved.set('council-personal-live:'+afterKey,JSON.stringify({cues:oldCues,gaps:[],nameplates:plates,origin:Date.parse(stamp(0)),nextId:5}));
+    scheduleData={...scheduleData,meetings:[...scheduleData.meetings,afterCut]};
+    await refresh();
+    chooseCommittee(afterCut.id);
+    const past=el('live-captions').children.map(row=>row.children[1].children[0].textContent);
+    assert.match(past[0],/이군수 의원/,'a single different frame does not alter prior records');
+    assert.doesNotMatch(past[1],/이군수/,'consistent different solo plates prevent stale inherited names after refresh');
+    assert.match(past[2],/이군수 의원 · 확인/,'a confirmed cue is immutable');
+    assert.equal(past[3],'직접 확인 · 확인');
+    assert.match(past[4],/이군수 의원/,'conflicting frames cannot revise earlier automatic labels');
+    el('live-save').onclick();
+    assert.doesNotMatch(context.exported.segments[1].speaker,/이군수/);
+    assert.equal(context.exported.segments[3].speaker,'직접 확인 · 확인');
+  }
   console.log('PASS: player and tab speaker attribution, roster refresh, shared archive, name cleanup, verified OCR, raw evidence, manual minutes edits and exports');
 }
 run().catch(error=>{console.error(error);process.exitCode=1});
