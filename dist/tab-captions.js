@@ -79,8 +79,10 @@
       fastUrl.search=scriptUrl.search;
       let blocks = [], length = 0, position = 0, firstFrameWallTime = null;
       let chunkWallStart=null, lastPacketAt=null;
-      let liveChunk=null;
+      let liveChunk=null, decodeStarted=0, decodeRatio=0, firstSpeech=true;
       let silenceStart=null, silenceEnd=null;
+      let cameraChanged=false, clearPrior=false;
+      if (personalLive && playerMode) s.sceneCut=()=>{cameraChanged=true;};
       let epoch = 0, dispatchedEpoch = 0, mediaStart = null, waiting = false, serial = 0, active = null;
       let dispatchedMediaPass;
       const refine={ready:false,busy:false,disabled:false,pending:[],active:null};
@@ -120,7 +122,7 @@
         return Math.max(position,(at-firstFrameWallTime)/1000);
       }
       function reportPartial() {
-        if (!voiceSeen || !length || !lastRate || chunkWallStart===null) return;
+        if (!(voiceSeen || (meterSamples && meterEnergy/meterSamples>=(220/32768)**2)) || !length || !lastRate || chunkWallStart===null) return;
         const start=livePosition(chunkWallStart);
         reportGap({start,end:start+length/lastRate,observedAt:chunkWallStart},'interrupted');
       }
@@ -133,9 +135,11 @@
         s.busy = true;
         dispatchedEpoch = epoch;
         dispatchedMediaPass = chunk.mediaPass;
-        if (personalLive) liveChunk=chunk;
+        if (personalLive) {
+          liveChunk=chunk; decodeStarted=Date.now(); firstSpeech=false;
+        }
         active = hybrid ? {...chunk,id:`${epoch}-${++serial}`,epoch,samples:chunk.samples.slice()} : null;
-        const behind=personalLive && Date.now()-chunk.observedAt-(chunk.end-chunk.start)*1000>5000;
+        const behind=personalLive && (decodeRatio>0.85 || Date.now()-chunk.observedAt-(chunk.end-chunk.start)*1000>5000);
         s.worker.postMessage({type:'audio', ...chunk,...(behind ? {catchUp:true} : {})}, [chunk.samples.buffer]);
       }
       function dispatchNext() {
@@ -261,6 +265,10 @@
           s.busy = false;
           const item=active; active=null;
           const completed=liveChunk; liveChunk=null;
+          if (personalLive && completed && completed.end>completed.start) {
+            const cost=Math.max(0,Date.now()-decodeStarted)/1000/(completed.end-completed.start);
+            decodeRatio=Math.max(cost,decodeRatio*0.55);
+          }
           if (dispatchedEpoch === epoch) {
             const text=typeof data.text==='string' ? data.text.trim() : '';
             const observedAt=personalLive ? completed?.observedAt : mediaTimeline || firstFrameWallTime===null
@@ -310,6 +318,7 @@
             reportPartial();
             blocks=[]; length=quietSamples=meterSamples=meterEnergy=0; chunkWallStart=null;
             voiceSeen=false;
+            cameraChanged=false; clearPrior=true;
             silenceStart=silenceEnd=null;
           }
           if (paused) return;
@@ -323,19 +332,32 @@
         // The callback receives a completed input block; anchor its first sample, then use the sample clock.
         if (firstFrameWallTime === null) firstFrameWallTime = Date.now() - (position + input.length / rate) * 1000;
         blocks.push(new Float32Array(input)); length += input.length;
-        let containsVoice=false;
+        let containsVoice=false, cut=false;
         if (personalLive) {
           // Use the publisher's quiet-window threshold and prefer breaks in speech.
           for (const sample of input) {
             meterEnergy+=sample*sample;
-            if (++meterSamples>=rate/2) {
+            if (++meterSamples>=rate/10) {
               const quiet=meterEnergy/meterSamples<(220/32768)**2;
               quietSamples=quiet ? quietSamples+meterSamples : 0;
               voiceSeen ||= !quiet;
               meterSamples=meterEnergy=0;
             }
           }
-          if (length<16*rate && (length<5*rate || quietSamples<0.75*rate)) return;
+          // Whisper pads even short inputs to 30 s. Start at the first natural
+          // break, then avoid many short jobs while the decoder is occupied.
+          const idle=s.ready && !s.busy && !s.pending.length;
+          const opening=idle && firstSpeech && voiceSeen;
+          const pressure=!idle || decodeRatio>0.85;
+          const minSeconds=opening ? 4.5 : 5;
+          const pause=opening || length>=13*rate ? 0.4 : pressure && voiceSeen ? 1.1 : 0.7;
+          const atBreak=length>=rate*minSeconds && quietSamples>=rate*pause;
+          // Finish the current PCM window at a camera change. Avoid promoting
+          // flashes or sub-second inserts to separate, unreliable decodes.
+          cut=cameraChanged; cameraChanged=false;
+          const atCut=cut && length>=rate*3.5 && s.pending.length<2;
+          if (cut && !atCut) clearPrior=true;
+          if (!atBreak && !atCut && length<rate*(opening ? 10 : 16)) return;
           containsVoice=voiceSeen;
           quietSamples=meterSamples=meterEnergy=0; voiceSeen=false;
         } else if (length < Math.round(rate*8)) return;
@@ -359,15 +381,18 @@
           if (personalLive) {
             if (silenceEnd===null || Math.abs(start-silenceEnd)>0.3) silenceStart=start;
             silenceEnd=end;
+            if (cut) clearPrior=true;
           }
           return;
         }
         const contiguousSilence=silenceEnd!==null && Math.abs(start-silenceEnd)<=0.3;
         const mediaPass=mediaTimeline ? getMediaPass?.() : undefined;
         const chunk={samples:output, start, end,...(personalLive ? {observedAt} : {}),
+          ...(clearPrior ? {resetContext:true} : {}),
           ...(mediaPass == null ? {} : {mediaPass}),
           ...(contiguousSilence ? {silenceStart} : {})};
         silenceStart=silenceEnd=null;
+        clearPrior=cut;
         if (s.ready && !s.busy) dispatch(chunk);
         else if (personalLive) queueLiveChunk(chunk);
         else {
@@ -414,6 +439,7 @@
     }
   }
   window.CouncilTabCapture = {start, startPlayer: options => start({...options, playerMode:true}), stop,
+    sceneCut: video => { if (session?.video === video) session.sceneCut?.(); },
     userSeek: video => { if (session?.video === video) session.userSeek?.(); },
     hlsRecovery: (video, data) => { if (session?.video === video) session.hlsRecovery?.(data); }};
 })();

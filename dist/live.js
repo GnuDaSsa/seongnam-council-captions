@@ -309,7 +309,7 @@
     if (!historyError && event.deltaY<0 && captions.scrollTop<3 && (!historyWindow || historyWindow.first>0))
       void browseSharedHistory('earlier');
   },{passive:true});
-  function reportContext(cue) {
+  function reportContext(cue, displayText) {
     if (!reportSupported() || provisional(cue) || cue.capture === 'tab') return null;
     const observed=Date.parse(cue.observedAt);
     const at=new Date(observed);
@@ -319,7 +319,7 @@
     const scheduled=Date.parse(meeting.scheduledAt), ended=Date.parse(meeting.endsAt);
     if (!Number.isFinite(scheduled) || !Number.isFinite(ended) || observed<scheduled-3600000 || observed>ended+3600000) return null;
     return {meetingId,meetingTitle:[meeting.title,meeting.label].filter(Boolean).join(' '),cueId:String(cue.id||''),
-      observedAt,speaker:speakerLabel(cue),quote:safeText(cue),rawQuote:String(cue.rawText||cue.text||'')};
+      observedAt,speaker:speakerLabel(cue),quote:displayText,rawQuote:String(cue.rawText||cue.text||'')};
   }
   function updateSharedReportControl() {
     if (!reportMode) return;
@@ -437,6 +437,9 @@
     const names = Array.isArray(value.matchedMembers) ? [...new Set(value.matchedMembers.filter(name => typeof name === 'string' && name.length <= 24 && (!roster.size || roster.has(name))))] : [];
     return {time:new Date(captured).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour12:false}), names, captured};
   }
+  // Keep the same DOM node for an unchanged personal cue, including its
+  // disclosure state. Late OCR, corrected text or a changed citation invalidate it.
+  let shownPersonal=new Map();
   function render(cues) {
     if (personal) cues = cues.map(personalDisplayCue);
     const scrollTop=captions.scrollTop;
@@ -448,9 +451,18 @@
     const focusedId=captions.contains?.(document.activeElement) ? document.activeElement?.dataset?.reportCue : undefined;
     let restoreFocus, scrollAnchor;
     const expanded = new Set(Array.from(captions.querySelectorAll('details[open]'), item => item.dataset.cue));
-    captions.replaceChildren();
     const byId = new Map(cues.map(item => [String(item.id), item]));
+    const nextPersonal=new Map(), nodes=[];
     for (const cue of cues) {
+      const key=String(cue.id), cached=personal && shownPersonal.get(key);
+      const isSelected=selectedReport?.id===cue.id;
+      if (cached && cached.cue===cue && cached.meeting===meeting && cached.isSelected===isSelected &&
+          cached.refs.every(([id,value])=>byId.get(id)===value)) {
+        if (anchor===cached.node) scrollAnchor=cached.node;
+        nodes.push(cached.node);
+        nextPersonal.set(key,cached);
+        continue;
+      }
       const line = document.createElement('p'), time = document.createElement('time'), content = document.createElement('span');
       line.dataset.liveCue=String(cue.id);
       if (anchor?.dataset.liveCue===line.dataset.liveCue) scrollAnchor=line;
@@ -469,8 +481,9 @@
         appendRegisteredVodSource(details, cue.speaker);
         content.append(details);
       }
-      const context=reportContext(cue);
-      const text = document.createElement(context?'button':'span'); text.className = 'cue-content'; text.textContent = safeText(cue); content.append(text);
+      const displayText=safeText(cue);
+      const context=reportContext(cue,displayText);
+      const text = document.createElement(context?'button':'span'); text.className = 'cue-content'; text.textContent = displayText; content.append(text);
       if (provisional(cue)) {
         const note = document.createElement('small');
         note.className = 'cue-review'; note.textContent = '이전 빠른 자막 · 검토 필요'; content.append(note);
@@ -503,7 +516,23 @@
       } else if ((cue.rawText || cue.text) && ((cue.rawText && cue.rawText !== cue.text) || corrected)) {
         const raw = document.createElement('small'); raw.className = 'cue-raw'; raw.textContent = `인식 원문: ${cue.rawText || cue.text}`; content.append(raw);
       }
-      line.append(time, content); captions.append(line);
+      line.append(time, content);
+      nodes.push(line);
+      if (personal) {
+        const sources=Array.isArray(cue.speaker?.evidence) ? cue.speaker.evidence : [];
+        const refs=sources.map(item=>String(item?.id ?? item?.cueId ?? item)).map(id=>[id,byId.get(id)]);
+        nextPersonal.set(key,{cue,meeting,isSelected,node:line,refs});
+      }
+    }
+    shownPersonal=nextPersonal;
+    if (!personal || captions.children.length>nodes.length || typeof captions.replaceChild!=='function') {
+      captions.replaceChildren(...nodes);
+    } else {
+      for (let i=0;i<nodes.length;i++) {
+        const current=captions.children[i];
+        if (!current) captions.append(nodes[i]);
+        else if (current!==nodes[i]) captions.replaceChild(nodes[i],current);
+      }
     }
     if (follow && !expanded.size && !sharedHold && !historyWindow) captions.scrollTop = captions.scrollHeight;
     else {
@@ -633,7 +662,7 @@
         const usable = usableNameplate(row);
         return {capturedAt:row.capturedAt,matchedMembers:usable ? row.matchedMembers : [],boundary:!usable,
           personalPlate:true,roles:row.roles,split:row.split,hasMember:!!row.matchedMembers?.length,
-          visibleMembers:row.matchedMembers,interrupted:row.interrupted===true};
+          visibleMembers:row.matchedMembers,interrupted:row.interrupted===true,sceneCut:row.sceneCut===true};
       });
       const sourceCues = localCues.filter(cue=>!provisional(cue) && (!fillMissing || recorded(cue)) &&
         (!restoreNameplates || cue.capture === 'player'));
@@ -661,11 +690,15 @@
         });
         if (filled.some((cue,index)=>cue!==localCues[index])) localCues = filled;
       } else {
-        localCues = localCues.map(cue=>({...cue,speaker:!provisional(cue) && Object.hasOwn(candidates,cue.id) ? candidates[cue.id] : undefined}));
+        localCues = localCues.map(cue=>{
+          if (cue.speakerConfirmed) return cue;
+          const speaker=!provisional(cue) && Object.hasOwn(candidates,cue.id) ? candidates[cue.id] : undefined;
+          return JSON.stringify(speaker)===JSON.stringify(cue.speaker) ? cue : {...cue,speaker};
+        });
       }
     } catch (_) {
       // Personal transcription remains available if the optional local attribution cannot run.
-      if (purpose === 'live') localCues = localCues.map(cue => ({...cue, speaker:undefined}));
+      if (purpose === 'live') localCues = localCues.map(cue => cue.speakerConfirmed ? cue : ({...cue, speaker:undefined}));
     }
   }
   function broadcastInWindow() {
@@ -722,11 +755,23 @@
   function recordNameplate(observations, observation) {
     const removed = observations.length >= nameplateLimit ? observations.shift() : null;
     observations.push(observation);
-    const rescore = localCues.length && (usableNameplate(observation) ||
+    const rescore = localCues.length && (observation?.sceneCut || usableNameplate(observation) ||
       usableNameplate(observations.at(-2)) || usableNameplate(removed) ||
       observation?.matchedMembers?.length === 1 || observations.at(-2)?.matchedMembers?.length === 1 ||
       visualPlateTouchesCue(observation) || visualPlateTouchesCue(removed));
-    if (rescore) { updateLocalSpeakers(); personalRecord.cues = localCues; }
+    if (rescore) {
+      // Spelling can change on a plate match even when the speaker did not.
+      for (const sample of [observation,removed]) {
+        if (!usableNameplate(sample)) continue;
+        const at=Date.parse(sample.capturedAt);
+        for (const cue of localCues) {
+          const start=Date.parse(cue.observedAt);
+          if (at>=start && at<start+(cue.end-cue.start)*1000) shownPersonal.delete(String(cue.id));
+        }
+      }
+      updateLocalSpeakers();
+      personalRecord.cues = localCues;
+    }
     syncPersonal(null,true);
     if (rescore) render(currentRows());
   }
@@ -793,6 +838,17 @@
         const observations = lease.record.nameplates;
         const capturedAt = new Date(display.captured).toISOString();
         if (observations.at(-1)?.capturedAt >= capturedAt) return;
+        if (row.sceneCut===true) {
+          lease.changedAt=display.captured;
+          showPlateState('화면 전환 · 새 발언자를 확인하고 있습니다.');
+          window.CouncilTabCapture?.sceneCut?.(video);
+          recordNameplate(observations,{capturedAt,matchedMembers:[],roles:[],split:false,usable:false,interrupted:true,sceneCut:true});
+          return;
+        }
+        if (lease.changedAt && display.captured>lease.changedAt) {
+          showPlateState('');
+          lease.changedAt=0;
+        }
         const observation = {capturedAt,matchedMembers,roles,split:row.split===true,usable:row.usable===true};
         if (!matchedMembers.length && !roles.length && !usableNameplate(observations.at(-1)) && !observations.at(-1)?.matchedMembers?.length) return;
         recordNameplate(observations,observation);

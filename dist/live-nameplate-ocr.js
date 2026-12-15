@@ -9,7 +9,7 @@
   const CDN = 'https://cdn.jsdelivr.net/npm/';
   const TESSERACT = CDN + 'tesseract.js@6.0.1/dist/';
   const INTEGRITY = 'sha384-r1ru3tcf6FhnCFR4B7pIFG+BhFF9LlFtz/P1y4pblWn3AGs9y3lBx5SKLNf4+rED';
-  const SAMPLE_INTERVAL = 6000;
+  const SAMPLE_INTERVAL = 5200;
   const splitRegions = [
     [85/855,399/481,96/855,37/481,-8,130], [584/855,406/481,96/855,31/481,0,155],
     // Different committee cameras frame the desk and witness plates at different heights.
@@ -98,8 +98,8 @@
         const plate=hangul(line);
         if (!plate) continue;
         // An office prefix also matters when it appears on the member's own plate.
-        const presiding=plate.match(/부위원장|위원장|부의장|의장/u);
-        if (presiding) roles.add(presiding[0]);
+        const presiding=plate.match(/^(?:성남시의회)?(부위원장|위원장|부의장|의장)([가-힣]{2,4})?$/u);
+        if (presiding && (!presiding[2] || members.has(presiding[2]))) roles.add(presiding[1]);
         // Strip only known council labels, so a name inside a sentence cannot become a match.
         const name=members.has(plate) ? plate : plate.replace(memberPrefix,'').replace(memberSuffix,'');
         if (members.has(name)) {
@@ -143,12 +143,183 @@
     return false;
   }
 
+  // Find light lettering surrounded by a dark desk sign. Only the lower part
+  // of an official council frame is considered. The result is a crop, not an identity.
+  function detectPlates(pixels,width,height) {
+    if (width<320 || height<180 || pixels?.length!==width*height*4) return [];
+    const step=Math.max(2,Math.round(height/210));
+    const top=Math.floor(height*.59), cols=Math.floor(width/step), rows=Math.floor((height-top)/step);
+    const stride=cols+1, sat=new Uint32Array(stride*(rows+1));
+    const white=new Uint8Array(cols*rows);
+    for(let y=0;y<rows;y++) {
+      let dark=0;
+      for(let x=0;x<cols;x++) {
+        let count=0;
+        for(let py=0;py<step;py++) {
+          let pos=((top+y*step+py)*width+x*step)*4;
+          for(let px=0;px<step;px++,pos+=4) {
+            const r=pixels[pos],g=pixels[pos+1],b=pixels[pos+2];
+            if(r<110 && g<110 && b<124) dark++;
+            else if(r>148 && g>148 && b>138 && Math.max(r,g,b)-Math.min(r,g,b)<70) count++;
+          }
+        }
+        sat[(y+1)*stride+x+1]=sat[y*stride+x+1]+dark;
+        white[y*cols+x]=count;
+      }
+    }
+    function backing(x,y,rx,ry) {
+      const l=Math.max(0,x-rx),r=Math.min(cols,x+rx+1),t=Math.max(0,y-ry),b=Math.min(rows,y+ry+1);
+      return (sat[b*stride+r]-sat[t*stride+r]-sat[b*stride+l]+sat[t*stride+l])/((r-l)*(b-t)*step*step);
+    }
+    const unit=height/step;
+    // Remove bright paperwork and monitor panels before searching for letters.
+    const seen=new Uint8Array(white.length);
+    for(let i=0;i<white.length;i++) {
+      if (!white[i] || seen[i]) continue;
+      const q=[i];seen[i]=1;
+      let l=cols,r=0,t=rows,b=0,area=0;
+      for(let n=0;n<q.length;n++){
+        const k=q[n],x=k%cols,y=Math.floor(k/cols);
+        l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+        area+=white[k];
+        for(let a=Math.max(0,y-1);a<=Math.min(rows-1,y+1);a++)
+          for(let c=Math.max(0,x-1);c<=Math.min(cols-1,x+1);c++){
+            const j=a*cols+c;
+            if(white[j] && !seen[j]) {seen[j]=1;q.push(j);}
+          }
+      }
+      if(r-l>unit*.118 || b-t>unit*.102 || area>height*height*.003 || area<step*1.5) {
+        for(const k of q) white[k]=0;
+      }
+    }
+    const rx=Math.round(unit*.029), ry=Math.round(unit*.022);
+    for(let y=0;y<rows;y++) for(let x=0;x<cols;x++) {
+      const k=y*cols+x;
+      if (white[k] && (white[k]<step*.55 || backing(x,y,rx,ry)<.60)) white[k]=0;
+    }
+    const out=[];
+    const dx=Math.round(unit*.082),dy=Math.round(unit*.019);
+    for(let i=0;i<white.length;i++) {
+      if(!white[i]) continue;
+      const q=[i]; white[i]=0;
+      let left=cols, right=0, start=rows, end=0;
+      for(let n=0;n<q.length;n++) {
+        const k=q[n],x=k%cols,y=Math.floor(k/cols);
+        left=Math.min(left,x);right=Math.max(right,x);start=Math.min(start,y);end=Math.max(end,y);
+        for(let a=Math.max(0,y-dy);a<=Math.min(rows-1,y+dy);a++)
+          for(let b=Math.max(0,x-dx);b<=Math.min(cols-1,x+dx);b++) {
+            const j=a*cols+b;
+            if(white[j]) {white[j]=0;q.push(j);}
+          }
+      }
+      const w=right-left+1,h=end-start+1,fill=q.length/(w*h);
+      if(w<unit*.115 || w>unit*.61 || h<unit*.025 || h>unit*.124 || w/h<1.9 || w/h>9 ||
+         fill<.07 || fill>.62 || q.length<22) continue;
+      const cx=Math.round((left+right)/2), cy=Math.round((start+end)/2);
+      const backingRatio=backing(cx,cy,Math.ceil(w/2),Math.ceil(h/2));
+      if(backingRatio<.53) continue;
+      let xx=0,xy=0;
+      for(const k of q) {
+        const x=k%cols-(left+right)/2;
+        xx+=x*x;xy+=x*(Math.floor(k/cols)-(start+end)/2);
+      }
+      const angle=-Math.round(Math.atan(xy/xx)*180/Math.PI);
+      if(Math.abs(angle)>16) continue;
+      const x=Math.max(0,(left-2)*step), y=Math.max(0,top+(start-1)*step);
+      const box=[x/width,y/height,Math.min(width-x,(w+4)*step)/width,Math.min(height-y,(h+2)*step)/height,angle,150];
+      out.push({box,score:q.length*backingRatio*(1+cy/rows)});
+    }
+    return out.sort((a,b)=>b.score-a.score).slice(0,3).map(o=>o.box);
+  }
+
+  function plateRegions(boxes,divided) {
+    const crops=[];
+    const add=(x,y,w,h,a,t,stretch=1)=>{
+      const l=Math.max(0,x),top=Math.max(0,y);
+      const width=Math.min(1,x+w)-l,height=Math.min(1,y+h)-top;
+      if(width>0 && height>0) crops.push([l,top,width,height,a,t,stretch]);
+    };
+    for(const [x,y,w,h,a,t] of boxes) {
+      add(x,y,w,h,a,t);
+      if(divided && w>.175 && w/h>1.9) {
+        // An office prefix is in smaller lettering beside the member name.
+        add(x+w*.01,y+h*.25,w*.365,h*.80,a,145);
+        add(x+w*.39,y-h*.12,w*.65,h*1.12,a,200);
+      } else if(!divided && y+h>.97) {
+        // At a cropped bottom edge, separate thin lettering from the desk.
+        add(x-w*.115,y-h*.09,w*1.25,h*1.2,0,215);
+      }
+    }
+    return crops.slice(0,8);
+  }
+
+  // Examine every sign once before retrying an uncertain reading. Keep the
+  // previous ceiling of 9 (single) or 13 (split) recognitions per frame.
+  async function readPlates(meeting,boxes,divided,capturedAt,recognize) {
+    const fallback=divided ? splitRegions : [...singleRegions,...splitRegions.slice(0,4)];
+    const readings=[], pending=[];
+    const read=async region=>{
+      if (readings.length>=fallback.length) return false;
+      const result=await recognize(region);
+      if (!result) return false;
+      readings.push(result);
+      return true;
+    };
+    const current=()=>observation(meeting,readings,divided,capturedAt);
+    const complete=()=>{
+      const all=current();
+      if (!divided) return boxes.length===1 && all.usable;
+      if (all.matchedMembers.length!==1 || !all.roles.length) return false;
+      const strong=observation(meeting,readings.filter(r=>r.confidence>=68),true,capturedAt);
+      return strong.matchedMembers[0]===all.matchedMembers[0];
+    };
+    for(const box of boxes) {
+      const offset=readings.length;
+      for (const region of plateRegions([box],divided)) {
+        if (!await read(region)) return current();
+      }
+      const [x,y,w,h,a]=box;
+      if (divided && x>.5 && w>.175 && w/h>1.9) {
+        // On the reverse shot, the curved plaque runs away from the lens.
+        const seen=observation(meeting,readings.slice(offset),true,capturedAt);
+        if ((!seen.roles.length || !seen.matchedMembers.length) && y+h>w*.403) {
+          if (!await read([x+w*.005,y+h-w*.332,w*.356,w*.324,a-1,85,.85])) return current();
+          if (!await read([x+w*.382,y+h-w*.403,Math.min(1-x-w*.382,w*.64),w*.403,a+1,125,.74])) return current();
+        }
+      }
+      const seen=observation(meeting,readings.slice(offset).filter(r=>r.confidence>=68),divided,capturedAt);
+      if (!seen.matchedMembers.length && !seen.roles.length) pending.push(box);
+    }
+    if (divided && boxes.some(([x])=>x>.5) && !boxes.some(([x])=>x<.5)) {
+      // Two widely spaced office characters need not form one connected region.
+      if (!await read([307/1080,543/608,145/1080,45/608,0,145])) return current();
+    }
+    if (boxes.length && complete()) return current();
+    // Near the lower frame edge try a wider stroke mask. At ordinary desks,
+    // isolate glare first, then allow for faint strokes and perspective.
+    for (const round of [0,1,2]) {
+      for (const [x,y,w,h,angle] of pending) {
+        const low=y+h>=.95;
+        if (round===2 && !low) continue;
+        const large=low && round===0;
+        const zoom=large ? 1.18 : .96;
+        const dim=round===(low ? 2 : 1);
+        const left=Math.max(0,x+(1-zoom)*w/2), top=Math.max(0,y+(1-zoom)*h/2);
+        if (!await read([left,top,Math.min(1-left,w*zoom),Math.min(1-top,h*zoom),
+          angle+(dim?3:0),large?215:dim?125:225])) return current();
+      }
+      if (pending.length && complete()) return current();
+    }
+    for (const region of fallback) if (!await read(region)) break;
+    return current();
+  }
+
   function cropFrame(canvas,region,crop,prepared) {
-    const [x,y,w,h,angle=0,threshold]=region;
+    const [x,y,w,h,angle=0,threshold,stretch=1]=region;
     const sw=Math.max(1,Math.round(w*canvas.width)), sh=Math.max(1,Math.round(h*canvas.height));
     const sx=Math.round(x*canvas.width),sy=Math.round(y*canvas.height);
     const scale=Math.min(4,440/sw);
-    const ww=Math.round(sw*scale),hh=Math.round(sh*scale),padding=16;
+    const ww=Math.round(sw*scale*stretch),hh=Math.round(sh*scale),padding=16;
     crop.width=ww+2*padding;
     crop.height=hh+2*padding;
     const context=crop.getContext('2d');
@@ -175,6 +346,33 @@
     context.drawImage(prepared,-ww/2,-hh/2);
   }
 
+  // A camera can change while OCR is still reading the previous desk.
+  // Compare the two halves independently, so a switch on one side of a
+  // split screen is visible even if the other side stays still.
+  const PROBE_WIDTH=80, PROBE_HEIGHT=44, PROBE_MS=250;
+  function sceneChanged(before,after) {
+    if (before?.length!==PROBE_WIDTH*PROBE_HEIGHT*4 || after?.length!==before.length) return false;
+    let moderate=0;
+    for (const side of [0,40]) {
+      let sum=0, changed=0, large=0, signed=0;
+      const count=39*38;
+      for (let y=3;y<42;y++) for(let x=1+side;x<39+side;x++) {
+        const i=4*(y*PROBE_WIDTH+x);
+        const r=after[i]-before[i], g=after[i+1]-before[i+1], b=after[i+2]-before[i+2];
+        const delta=(Math.abs(r)+2*Math.abs(g)+Math.abs(b))/4;
+        sum+=delta;
+        signed+=(r+2*g+b)/4;
+        if (delta>26) changed++;
+        if (delta>65) large++;
+      }
+      // A uniform exposure change or small gesture should not reset the speaker.
+      if (Math.abs(signed)>.9*sum && large<count*.4) continue;
+      if (sum>count*17 && changed>count*.21 && large>count*.065) return true;
+      if (sum>count*12 && changed>count*.16 && large>count*.04) moderate++;
+    }
+    return moderate===2;
+  }
+
   function observe({video,meeting,onObservation=()=>{},onStatus=()=>{},onError=onStatus}) {
     if (!video || !meeting?.members?.length) return () => {};
     const canvas=root.document.createElement('canvas'), crop=root.document.createElement('canvas');
@@ -188,6 +386,8 @@
       if (stopped) return;
       stopped=true;
       root.clearTimeout(timer);
+      root.clearTimeout(probeTimer);
+      previousFrame=undefined;
       if (worker) void worker.terminate().catch(()=>{});
     }
     function fail(message) {
@@ -195,39 +395,77 @@
       stop();
       onError(message);
     }
+    const probe=root.document.createElement('canvas');
+    probe.width=PROBE_WIDTH; probe.height=PROBE_HEIGHT;
+    const preview=probe.getContext('2d',{willReadFrequently:true});
+    let probeTimer, previousFrame, previousTime, scene=0, reading=false;
     function next(delay=SAMPLE_INTERVAL) {
-      if (!stopped) timer=root.setTimeout(()=>void sample(),delay);
+      if (stopped || !worker || reading) return;
+      root.clearTimeout(timer);
+      timer=root.setTimeout(()=>void sample(),delay);
+    }
+    function watchCamera() {
+      if (stopped) return;
+      try {
+        const mediaTime=video.currentTime;
+        if (root.document.hidden || video.paused || video.ended || video.seeking || video.readyState<2 ||
+            !video.videoWidth || !video.videoHeight) {
+          previousFrame=previousTime=undefined;
+        } else if (mediaTime!==previousTime) {
+          preview.drawImage(video,0,0,PROBE_WIDTH,PROBE_HEIGHT);
+          const pixels=preview.getImageData(0,0,PROBE_WIDTH,PROBE_HEIGHT).data;
+          const changed=sceneChanged(previousFrame,pixels);
+          previousFrame=pixels; previousTime=mediaTime;
+          if (changed) {
+            ++scene;
+            // Interrupt carry-over immediately. Never wait for recognition to finish.
+            lastVideoTime=undefined;
+            onObservation({capturedAt:new Date(Date.now()).toISOString(),mediaTime,
+              sceneCut:true,interrupted:true,usable:false,matchedMembers:[],roles:[],split:false});
+            next(100);
+          }
+        }
+      } catch (error) {
+        fail(error?.name==='SecurityError' ? '이 영상은 브라우저에서 명패를 읽을 수 없습니다.' : '영상 명패 인식이 중단됐습니다.');
+      }
+      if (!stopped) probeTimer=root.setTimeout(watchCamera,PROBE_MS);
     }
     async function sample() {
       if (stopped) return;
       if (root.document.hidden || video.paused || video.ended || video.seeking || video.readyState<2 ||
           !video.videoWidth || !video.videoHeight || video.currentTime===lastVideoTime) return next();
+      const epoch=scene, frameTime=video.currentTime;
+      const startedAt=Date.now();
+      reading=true;
       try {
-        lastVideoTime=video.currentTime;
+        lastVideoTime=frameTime;
         canvas.width=Math.min(video.videoWidth,1080);
         canvas.height=Math.round(video.videoHeight*canvas.width/video.videoWidth);
-        const capturedAt=new Date().toISOString();
+        const capturedAt=new Date(startedAt).toISOString();
         context.drawImage(video,0,0,canvas.width,canvas.height);
         const divided=splitBorder(context,canvas.width,canvas.height);
-        const readings=[];
-        for (const region of divided ? splitRegions : [...singleRegions,...splitRegions.slice(0,4)]) {
-          if (stopped || video.seeking) return next();
+        const boxes=detectPlates(context.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height);
+        const result=await readPlates(meeting,boxes,divided,capturedAt,async region=>{
+          if (stopped || scene!==epoch || video.seeking || root.document.hidden) return null;
           cropFrame(canvas,region,crop,prepared);
           const {data}=await worker.recognize(crop);
-          readings.push({text:data?.text,confidence:data?.confidence});
-        }
-        if (!stopped && !video.seeking && video.currentTime>=lastVideoTime) {
-          const result=observation(meeting,readings,divided,capturedAt);
+          return {text:data?.text,confidence:data?.confidence};
+        });
+        if (!stopped && scene===epoch && !video.seeking && !root.document.hidden && video.currentTime>=frameTime) {
           // OCR completes asynchronously, so expose the video time of the sampled frame.
-          onObservation({...result,mediaTime:lastVideoTime});
+          onObservation({...result,mediaTime:frameTime});
           report(result.matchedMembers.length || result.roles.length
             ? '영상 명패를 읽고 있습니다.' : '현재 화면에서 확인된 명패가 없습니다.');
         }
-        next();
       } catch (error) {
         fail(error?.name==='SecurityError' ? '이 영상은 브라우저에서 명패를 읽을 수 없습니다.' : '영상 명패 인식이 중단됐습니다.');
+      } finally {
+        reading=false;
+        next(scene!==epoch ? 60 : Math.max(900,SAMPLE_INTERVAL-(Date.now()-startedAt)));
       }
     }
+    watchCamera();
+    if (stopped) return stop;
     report('한글 명패 인식을 준비하고 있습니다.');
     void (async()=>{
       try {
@@ -248,5 +486,5 @@
     return stop;
   }
 
-  return {observe,observation,splitBorder};
+  return {observe,observation,splitBorder,detectPlates,plateRegions,readPlates,sceneChanged};
 });

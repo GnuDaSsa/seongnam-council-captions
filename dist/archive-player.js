@@ -400,19 +400,21 @@
       lease.stop=observe({video,meeting:identity,onError:fail,onObservation:row=>{
         if (nameplateLease!==lease || document.hidden || video.paused || video.ended || video.seeking || video.readyState<2 ||
             !Number.isFinite(row?.mediaTime) || row.mediaTime<0) return;
-        const matchedMembers=[...new Set((Array.isArray(row.matchedMembers) ? row.matchedMembers : []).filter(name=>roster.has(name)))];
+        const sceneCut=row.sceneCut===true;
+        const matchedMembers=sceneCut ? [] : [...new Set((Array.isArray(row.matchedMembers) ? row.matchedMembers : []).filter(name=>roster.has(name)))];
         const roleLabel=value=>typeof value==='string' && /^[가-힣 A-Za-z·]{1,32}$/.test(value);
-        const roles=[...new Set((Array.isArray(row.roles) ? row.roles : []).filter(roleLabel))].slice(0,8);
+        const roles=sceneCut ? [] : [...new Set((Array.isArray(row.roles) ? row.roles : []).filter(roleLabel))].slice(0,8);
         const previous=vodObservations.at(-1), capturedAt=mediaDate(row.mediaTime);
         if (previous?.pass===visualPass && previous.capturedAt>=capturedAt) return;
         const split=row.split===true, usable=row.usable===true && !split && matchedMembers.length===1 && !roles.length;
         const label=[...matchedMembers,...roles].join(', ');
-        setNameplateStatus(label ? '영상 명패 · '+(usable ? '인식: ' : '후보: ')+label :
+        setNameplateStatus(sceneCut ? '화면 전환 · 새 발언자를 확인하고 있습니다.' :
+          label ? '영상 명패 · '+(usable ? '인식: ' : '후보: ')+label :
           '영상 명패 · 현재 화면에서 읽은 명패가 없습니다.');
-        if (!label && !(previous?.pass===visualPass && (previous.usable || previous.hasMember || previous.roles?.length))) return;
+        if (!sceneCut && !label && !(previous?.pass===visualPass && (previous.usable || previous.hasMember || previous.roles?.length))) return;
         const observation={capturedAt,matchedMembers:usable ? matchedMembers : [],visibleMembers:matchedMembers,
           hasMember:matchedMembers.length>0,roles,split,usable,personalPlate:true,boundary:!usable,
-          interrupted:false,pass:visualPass};
+          interrupted:sceneCut,sceneCut,pass:visualPass};
         vodObservations.push(observation);
         const removed=vodObservations.length>600 ? vodObservations.shift() : null;
         const samples=[observation,removed].filter(Boolean);
@@ -935,7 +937,11 @@
       new Set(item.members).size===item.members.length);
     // A committee can meet more than once in the schedule. Use its member list
     // only when the matching rows agree, and take staff only from a linked sitting.
-    const rosters=[currentLink,storedLink,...(inTenthTerm ? [dated(scheduled),dated(archived),scheduled,archived] : [])].map(memberLists)
+    // A current directory cannot establish the membership of an earlier sitting.
+    // Old budget committees in particular changed their members during the term.
+    const reusable=rows=>rows.filter(item=>item.memberRoster?.basis!=='official-member-directory' &&
+      !item.memberRoster?.candidateOnly && !body.endsWith('특별위원회'));
+    const rosters=[currentLink,storedLink,...(inTenthTerm ? [dated(scheduled),dated(archived),reusable(scheduled),reusable(archived)] : [])].map(memberLists)
       .find(rows=>rows.length) || [];
     const unique=new Set(rosters.map(item=>JSON.stringify([...item.members].sort())));
     const roster=unique.size===1 ? rosters[0] : null;

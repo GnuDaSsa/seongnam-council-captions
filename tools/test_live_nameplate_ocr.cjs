@@ -91,3 +91,115 @@ test('checks for a continuous bright separator with adjacent contrast',()=>{
   assert.equal(splitBorder(context(242,242),855,481),false);
   assert.equal(splitBorder(context(90,90),855,481),false);
 });
+
+test('search moves with two white-on-dark signs and ignores a bright document and an empty desk',()=>{
+  const {detectPlates,plateRegions}=require('../dist/live-nameplate-ocr.js');
+  const width=1080,height=608,pixels=new Uint8ClampedArray(width*height*4);
+  const mark=(x,y,w,h)=>{for(let k=y;k<y+h;k++)for(let i=x;i<x+w;i++){
+    const pos=(k*width+i)*4;pixels[pos]=pixels[pos+1]=pixels[pos+2]=245;
+  }};
+  mark(300,410,490,76);
+  assert.deepEqual(detectPlates(pixels,width,height),[]);
+  for (const x of [265,765]) for(let n=0;n<3;n++){
+    const sx=x+n*45,sy=(x===265?546:518)-n*2;
+    mark(sx,sy,6,28);mark(sx,sy,21,5);mark(sx,sy+18,19,5);
+  }
+  const found=detectPlates(pixels,width,height);
+  assert.equal(found.length,2);
+  assert.ok(found.some(([x,y,w,h])=>x<=265/width && x+w>370/width && y+h>569/height));
+  assert.ok(found.some(([x,y,w,h])=>x<=765/width && x+w>870/width && y+h>541/height));
+  assert.ok(plateRegions(found,true).length<=8);
+  assert.ok(plateRegions(found,false).every(([x,y,w,h])=>x>=0&&y>=0&&x+w<=1.000001&&y+h<=1.000001));
+  assert.deepEqual(detectPlates(new Uint8Array(0),width,height),[]);
+});
+
+test('camera probe handles a single-pane switch without reusing the previous desk',()=>{
+  const {sceneChanged}=require('../dist/live-nameplate-ocr.js');
+  const frame=new Uint8ClampedArray(80*44*4);
+  for(let i=0;i<frame.length;i+=4) frame.fill((i/4)%8<4 ? 46 : 177,i,i+4);
+  const exposure=frame.map(v=>v+29);
+  assert.equal(sceneChanged(undefined,frame),false);
+  assert.equal(sceneChanged(frame,frame),false);
+  assert.equal(sceneChanged(frame,exposure),false);
+  for (const half of [0,40]) {
+    const next=frame.slice();
+    for(let y=10;y<16;y++)for(let x=half;x<half+8;x++)next.fill(250,4*(y*80+x),4*(y*80+x+1));
+    assert.equal(sceneChanged(frame,next),false,'small movement is not a change of desk');
+    for(let y=4;y<40;y++)for(let x=half;x<half+38;x++)
+      next.fill(x%8<4?177:46,4*(y*80+x),4*(y*80+x+1));
+    assert.equal(sceneChanged(frame,next),true);
+  }
+});
+test('reading uses at most the fallback budget and only retries uncertain detections',async()=>{
+  const {readPlates}=require('../dist/live-nameplate-ocr.js');
+  const boxes=[[.15,.78,.15,.085,0,150],[.7,.75,.16,.093,0,150]];
+  let calls=0;
+  const strong=await readPlates(meeting,[boxes[0]],false,capturedAt,async()=>{calls++;return reading('김선임');});
+  assert.equal(strong.usable,true);
+  assert.equal(calls,1);
+  calls=0;
+  const repeated=await readPlates(meeting,[boxes[0]],false,capturedAt,async()=>reading('김선임',++calls===1?55:80));
+  assert.equal(calls,2);
+  assert.equal(repeated.usable,true);
+  calls=0;
+  const competing=await readPlates(meeting,boxes,false,capturedAt,async()=>reading(++calls===1?'김선임':'정연화'));
+  assert.equal(competing.usable,false);
+  assert.ok(calls<=9);
+  calls=0;
+  const empty=await readPlates(meeting,boxes,true,capturedAt,async()=>{calls++;return reading('',0)});
+  assert.equal(calls,13);
+  assert.equal(empty.usable,false);
+});
+
+test('the reverse shot retains the complete vice-chair title and the opposite office',()=>{
+  const result=observation({members:['김건우','이군수']},[
+    reading('콕위이장 김 건 욱',71),reading('가위원장 김 건 욕',54),
+    reading('부위원장',66),reading('김 건 우',76),reading('과 장',91)
+  ],true,capturedAt);
+  assert.deepEqual(result.roles,['부위원장','과장']);
+  assert.deepEqual(result.matchedMembers,['김건우']);
+  assert.equal(result.usable,false);
+});
+test('a camera cut interrupts slow OCR immediately and drops the in-flight old name',async()=>{
+  const vm=require('node:vm'),fs=require('node:fs');
+  const timers=new Map(), rows=[];
+  let tick=0, serial=0, angle=0, resolveOld, calls=0, stopped=0;
+  const video={currentTime:0,readyState:4,videoWidth:640,videoHeight:360};
+  const pixels=(width,height)=>{
+    const data=new Uint8ClampedArray(4*width*height);
+    if(width===80) for(let x=0;x<data.length;x+=4) data.fill((x/4%8<4)!==!!angle?45:214,x,x+4);
+    return {data};
+  };
+  const canvas=()=>({getContext(){return {fillRect(){},drawImage(){},translate(){},rotate(){},putImageData(){},
+    getImageData(_x,_y,w,h){return pixels(w,h)}};}});
+  const window={setTimeout(fn,delay){timers.set(++serial,{fn,t:tick+delay});return serial;},
+    clearTimeout(k){timers.delete(k);},document:{hidden:false,createElement(tag){return tag==='canvas'?canvas():{remove(){}};},
+      head:{append(script){script.onload();}}},
+    Tesseract:{OEM:{},PSM:{},createWorker:async()=>({
+      setParameters:async()=>{},terminate:async()=>{stopped++;},
+      recognize(){if(!calls++) return new Promise(resolve=>{resolveOld=resolve});
+        return Promise.resolve({data:reading('안극수')});}
+    })}};
+  const flush=()=>new Promise(done=>setImmediate(done));
+  const runNext=async()=>{
+    const [key,item]=[...timers].sort((a,b)=>a[1].t-b[1].t)[0];
+    timers.delete(key);tick=item.t;video.currentTime=tick/1000;item.fn();await flush();
+  };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../dist/live-nameplate-ocr.js'),'utf8'),
+    {window,Date:class extends Date{static now(){return 1700000000000+tick;}}});
+  const stop=window.CouncilLiveNameplates.observe({video,meeting:{members:['이군수','안극수']},onObservation:row=>rows.push(row)});
+  await flush(); await runNext();
+  assert.equal(calls,1);
+  angle=1; await runNext();
+  assert.equal(tick,250);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].sceneCut,true);
+  assert.equal(rows[0].mediaTime,.25);
+  resolveOld({data:reading('이군수')}); await flush(); await runNext();
+  assert.equal(rows.length,2);
+  assert.deepEqual([...rows[1].matchedMembers],['안극수']);
+  assert.ok(tick<500,'sample the new camera before the usual OCR delay');
+  stop(); await flush();
+  assert.equal(stopped,1);
+  assert.equal(timers.size,0);
+});

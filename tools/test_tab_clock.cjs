@@ -49,6 +49,7 @@ function pcm(block,count=1) {
 async function startPersonal(playerMode,callbacks) {
  const video={play:()=>Promise.resolve(),pause(){},captureStream:()=>stream,paused:false,readyState:4};
  const options={video,quality:'shared-grade',hints:'committee',...callbacks};
+ startPersonal.video=video;
  const before=workers.length;
  const starting=playerMode ? window.CouncilTabCapture.startPlayer(options) : window.CouncilTabCapture.start(options);
  if (!playerMode) release(stream);
@@ -113,6 +114,50 @@ async function checkWarmup() {
  assert.equal(cues.length,1);
 }
 
+async function checkPauseLatency() {
+ const gaps=[];
+ const model=await startPersonal(true,{onGap:g=>gaps.push(g)});
+ model.onmessage({...smallReady,data:{...smallReady.data,threads:1}});
+ const feed=(block,count)=>{for(let i=0;i<count;i++){
+  now+=100;
+  processor.onaudioprocess({inputBuffer:{getChannelData:()=>block.subarray(0,100)}});
+ }};
+ feed(voice,56);feed(quiet,4);
+ const first=model.messages.at(-1);
+ assert.equal(first.type,'audio','a 400ms phrase break should release the first speech');
+ assert.equal(first.end,6);
+ assert.equal(first.samples.length,6*16000);
+ feed(voice,55);feed(quiet,5);feed(voice,100);
+ model.onmessage({data:{type:'result',text:'첫 문장입니다.',start:0,end:6}});
+ const second=model.messages.at(-1);
+ assert.equal(second.start,6);
+ assert.equal(second.end,22,'slower inference should leave a longer context for the next turn');
+ assert.equal(second.catchUp,true,'limit extra decoding when even the prior job ran slower than audio');
+ model.onmessage({data:{type:'result',text:'두 번째 문장입니다.',start:6,end:22}});
+ feed(voice,2);
+ window.CouncilTabCapture.stop();
+ assert.equal(gaps.length,1);
+ assert.equal(gaps[0].reason,'interrupted');
+ assert.ok(Math.abs(gaps[0].end-22.2)<0.001);
+}
+
+async function checkCameraCut() {
+ const model=await startPersonal(true);
+ model.onmessage(smallReady);
+ pcm(voice,4);
+ window.CouncilTabCapture.sceneCut({});
+ pcm(voice);
+ assert.equal(model.messages.length,1);
+ window.CouncilTabCapture.sceneCut(startPersonal.video);
+ pcm(voice);
+ const first=model.messages.at(-1);
+ assert.equal(first.end,6,'release a spoken fragment when the camera switches');
+ model.onmessage({data:{type:'result',text:'이군수 의원입니다.',start:0,end:6}});
+ pcm(voice,5); pcm(quiet);
+ assert.equal(model.messages.at(-1).resetContext,true,'new desk must not inherit decoded names');
+ window.CouncilTabCapture.stop();
+}
+
 async function checkUnexpectedModel() {
  const ended=[];
  const model=await startPersonal(false,{onEnd:reason=>ended.push(reason)});
@@ -129,6 +174,8 @@ async function checkUnexpectedModel() {
  await checkPersonalLive(true);
  await checkPersonalLive(false);
  await checkWarmup();
+ await checkPauseLatency();
+ await checkCameraCut();
  await checkUnexpectedModel();
  console.log('PASS: personal live captions use Small for player and tab audio, preserve the first speech, and report gaps without downgrading');
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -19,6 +19,7 @@
   const UNCERTAIN = new Set(['low_confidence','severe_uncertainty','repetition','segment_review']);
   const ANSWER_TO_OTHER = /(?:의원님?\s*질의(?:에\s*대해|에\s*대한|하신\s*내용)|(?:질의|질문)\s*답변|답변(?:을|은|드리)|답해\s*드리)/;
   const MIXED_TURN = /[?？]\s*(?:(?:네|예)(?:[.,!\s]|$)|그렇습니다|맞습니다)|(?:있습니다|없습니다|했습니다|하겠습니다)[.]\s*(?:그런데\s*왜|저는요)/;
+  const MIXED_HANDOFF = /(?:의원|위원)님[,，\s]+(?:질의|발언|질문|말씀)(?:을|를)?\s*해\s*주(?:십시오|세요|시기\s*바랍니다)[.!。！]\s*(?:(?:네|예)[,，.\s]|[가-힣]{2,4}\s*(?:의원|위원)입니다|(?:과장|국장|실장|소장)님)/u;
   // 2026-12-07 (2878 c0032): Whisper marks speaker changes inside one chunk with "-네, ... -그리고 ...".
   const DASH_TURN = /(?:^|\s)-[가-힣][\s\S]*\s-[가-힣]|[.!?。！？]\s+-[가-힣]/;
   const ROLE_SUFFIXES = ['과장','국장','팀장','부장','소장','센터장','담당관','주무관'];
@@ -37,7 +38,7 @@
   function uncertain(cue) {
     const text = textOf(cue);
     return !!cue?.rejected || (Array.isArray(cue?.flags) && cue.flags.some(flag => UNCERTAIN.has(flag))) ||
-      MIXED_TURN.test(text) || DASH_TURN.test(text) || (text.match(INTRO_TITLES) || []).length > 1;
+      MIXED_TURN.test(text) || mixedHandoff(text) || DASH_TURN.test(text) || (text.match(INTRO_TITLES) || []).length > 1;
   }
   function displayCandidate(cue,candidate) {
     if (!candidate || uncertain(cue)) return undefined;
@@ -545,6 +546,7 @@
   }
   function dialogueTurns(meeting,ordered,result,observations,gaps,boundaries=[]) {
     const roster=Array.isArray(meeting.members)?meeting.members:[];
+    const personal=Array.isArray(observations) && observations.some(row=>row?.personalPlate===true);
     const plates=(Array.isArray(observations)?observations:[]).filter(row=>row && row.boundary!==true)
       .map(row=>({time:captureTime(row.capturedAt),names:row.matchedMembers}))
       .filter(p=>Number.isFinite(p.time)&&Array.isArray(p.names)).sort((a,b)=>a.time-b.time);
@@ -555,7 +557,8 @@
       if (!Number.isFinite(at)) floor=null;
       const interrupted=prior && !adjacent(prior,cue,gaps,policy.dialogueBreakSeconds);
       const delta=prior?start-number(prior,'end'):Infinity;
-      if (interrupted || TRANSFER.test(t) || (floor && (at < floor.at || at-floor.at>policy.floorLifetimeMs || hasOtherMember(cue,meeting,floor.name)))) { floor=null; lastQuestion=null; }
+      const lifetime=personal || cue.capture==='player' || cue.capture==='tab' ? policy.turnBreakSeconds*1000 : policy.floorLifetimeMs;
+      if (interrupted || TRANSFER.test(t) || (floor && (at < floor.at || at-floor.at>lifetime || hasOtherMember(cue,meeting,floor.name)))) { floor=null; lastQuestion=null; }
       const previous=prior; prior=cue;
       if (uncertain(cue)||QUOTED.test(t)||interjection.test(t)||TRANSFER.test(t)) { floor=null; lastQuestion=null; continue; }
       const spoken=spokenMember(t);
@@ -1098,9 +1101,22 @@
     while (last<plates.length && plates[last].time<end) last++;
     return plates.slice(low,last);
   }
+  function splitMemberRoles(row,cue) {
+    // A vice chair can also be presiding. Use such a plate only on the
+    // specific question addressing the other visible office, never to carry a name.
+    if (!row.roles.some(role=>/^(?:부위원장|위원|의원)$/u.test(role))) {
+      return row.roles.length<=1 && !row.roles.some(role=>/위원장|의장/u.test(role));
+    }
+    if (!cue || row.roles.length!==2) return false;
+    const text=textOf(cue),asked=addressForPersonalQuestion(cue);
+    if (!asked?.question || text.includes(row.members[0]) || TURN_CHAIR_RE.test(text) ||
+        /위원장|의장|(?:의원|위원)님|대리\s*진행|대행|(?:의사|회의)\s*진행|대독/u.test(text)) return false;
+    const office=row.roles.map(personalTitle).find(Boolean);
+    return !!office && samePersonalTitle(asked.title,office);
+  }
   // Only the latest uninterrupted run can anchor a split-screen question.
   // Two sightings on opposite sides of a cut are not ten seconds of evidence.
-  function sustainedSplitName(indexed, covered, gaps, independentMs, nearMs) {
+  function sustainedSplitName(indexed, covered, gaps, independentMs, nearMs, cue) {
     if (!covered || indexed.plates.length<2) return '';
     const {at,end}=covered;
     let from=end-(policy.turnPlateWindowMs || 90_000);
@@ -1124,7 +1140,7 @@
     for (let i=rows.length-1;i>=0;i--) {
       const row=rows[i];
       if (!row.split || row.members.length!==1 || row.members[0]!==name ||
-          row.roles.length>1 || row.roles.some(role=>/위원장|의장/u.test(role)) || first-row.time>15_000) {
+          !splitMemberRoles(row,cue) || first-row.time>15_000) {
         if (row.time>=at) return '';
         break;
       }
@@ -1273,6 +1289,8 @@
   const TURN_BARE_THANKS_RE = /^(?:(?:예|네)[,.\s]*)?(?:수고|고생)(?:\s*많이)?\s*하셨습니다[.!]?$/;
   const TURN_MEMBER_CLOSING_RE = /(?:^|[\s,.])이상입니다[.!]?$|이상\s*(?:으로\s*)?(?:제\s*)?(?:질의|질문|발언)?(?:를|을)?\s*마치(?:겠습니다|도록)|(?:제\s*)?(?:질의|질문)(?:를|을|는)?\s*마치겠습니다/;
   const TURN_REPORT_FINISH_RE = /(?:이상(?:으로)?\s*(?:.*?)?(?:설명|보고)(?:을|를)?\s*마치(?:겠습니다|도록)|경청해\s*주셔서\s*감사합니다|(?:^|[\s,.])이상입니다[.!]?$)/;
+  const REPORT_APPROVAL_REQUEST = /(?:가결|의결|승인)(?:을|를)?\s*(?:해|하여)\s*주(?:실\s*것을|시기를?)\s*(?:요청|부탁|당부)\s*드립니다[.!。！]?$/u;
+  const REPORT_CONCLUSION = /(?:^|[.!。！]\s*)이상(?:으로)?\s*[^.!?。！？]{0,48}(?:설명|보고)(?:을|를)?\s*마치(?:겠습니다|도록\s*하겠습니다)[.!。！]?$/u;
   const TURN_REPORT_START_RE = /(?:나오셔서|나와서|나와\s*주시기|나와\s*주십시오).{0,80}?(?:설명|보고|말씀)(?:을|를)?\s*(?:해|하여|드리)|다음은\s+[^.]{0,30}(?:과장|국장|소장|본부장|센터장|담당관|공보관|감사관|소통관|팀장|주무관|전문위원)님|(?:과장|국장|소장|본부장|센터장|담당관|팀장|주무관)님\s*(?:자리로\s*)?(?:나와\s*주|나오셔서|나와서)/;
   const TURN_REPORT_END_RE = /(?:과장|국장|소장|본부장|센터장|담당관|공보관|감사관|소통관|팀장|주무관|전문위원)님[,.\s]{0,6}수고(?:많이)?하셨습니다/;
   const TURN_DEPT_END_RE = /(?:감사를|보고를|설명을|안건\s*심사를)\s*마치겠습니다|(?:정회|산회|감사\s*중지)(?:를|을)?\s*(?:선포|하겠)/;
@@ -1294,7 +1312,26 @@
   const TURN_SHORT_ACK_RE = /^(?:네|예|아니요|아니오|맞아요|그렇죠|네,\s*네|예,\s*예)[.!?,\s]*$/;
   const TURN_BRIEF_VOCATIVE_ACK_RE = /^(?:(?:네|예|아니)[,.\s]+)?[가-힣]{0,8}?(?:과장|국장|소장|팀장|부장|센터장|담당관|공보관|감사관|소통관|사업소장)님(?:[,.\s]*(?:고생\s*많으십니다|감사합니다|안녕하세요|안녕하십니까))?[.!?,\s]*$/;
   const TURN_BARE_CLOSING_RE = /^(?:(?:네|예)[,.\s]+)?이상입니다[.!?,\s]*$/;
-  const TURN_REQUEST_REPLY_RE = /(?:답변|설명|대답|말씀)(?:을|를)?\s*(?:(?:해|하여)\s*주(?:시기\s*바랍니다|세요|십시오|시죠)|부탁(?:드리겠습니다|드립니다))[.。!！\s]*$/u;
+  const TURN_REQUEST_REPLY_RE = /(?:답변|설명|대답|말씀|브리핑)(?:을|를)?\s*(?:좀\s*)?(?:(?:해|하여)\s*주(?:시기\s*바랍니다|세요|십시오|시죠)|부탁(?:드리겠습니다|드립니다))[.。!！\s]*$/u;
+  const REQUESTED_EXPLANATION = /^(?:(?:네|예)[,，.\s]+)?저희(?:가|는)\s+[^?？]{6,}(?:습니다|입니다|이고요)[.!。！]?$/u;
+  const FUTURE_ACTION_REPLY = /^(?:네|예)[,，.\s]+(?:앞으로|(?:향후|추후)에?|다음부터|다음에)는?\s+[^?？]{4,}하겠습니다[.!。！]?$/u;
+  const QUESTION_OR_CHALLENGE = /[?？]$|(?:잖아요|아닙니까|않습니까)(?:[,，\s]+(?:그러면|그럼|이거))?[.!。！]?$/u;
+  const RECEIVED_REPLY = /^(?:(?:네|예)[,，.\s]+)?(?:잘\s*)?알겠습니다(?:[,，.\s]+(?:하여튼|아무튼)(?:\s*간)?)?[.!。！]?$/u;
+  function mixedHandoff(text) {
+    if (MIXED_HANDOFF.test(text)) return true;
+    if (!/[.!?。！？]\s*\S/u.test(text) || !/(?:설명|보고|브리핑|답변|대답|말씀|앞으로|향후|추후|다음)/u.test(text)) return false;
+    const phrases=text.split(/(?<=[.!?。！？])\s*/u);
+    let finished=false;
+    for (let i=1;i<phrases.length;i++) {
+      const previous=phrases[i-1], next=phrases[i];
+      finished ||= REPORT_CONCLUSION.test(previous);
+      if (finished && TURN_REPORT_END_RE.test(next)) return true;
+      if (TURN_REQUEST_REPLY_RE.test(previous) && (TURN_GREETING_RE.test(next) ||
+          /^(?:(?:네|예)[,，.\s]|저희(?:가|는)\s|답변\s*드리)/u.test(next))) return true;
+      if (QUESTION_OR_CHALLENGE.test(previous) && FUTURE_ACTION_REPLY.test(next)) return true;
+    }
+    return false;
+  }
   // Another speaker asking for the floor inside the current turn. Humble forms are the answering official.
   const TURN_FLOOR_REQUEST_RE = /(?:말씀|발언|질의|질문|한\s*?마디|얘기|의견)(?:을|를)?\s*(?:좀\s*|한번\s*|한\s*번\s*|만\s*|잠깐\s*)*(?:해도|드려도)\s*(?:될까요|되겠습니까|되겠어요|돼요|괜찮)|정회.{0,12}요청|의사\s*진행\s*발언|위원장님[,.\s]*(?:잠깐|저\s|의사|발언)|제가\s*(?:끼어|잠깐\s*말씀)/;
   const TURN_OFFICIAL_FLOOR_RE = /드려도|설명|보충|답변/;
@@ -1388,6 +1425,13 @@
     const maxAge = Number.isFinite(policy.turnMaxAgeSeconds) && policy.turnMaxAgeSeconds > 0 ? policy.turnMaxAgeSeconds : Infinity;
     const independentMs = Number.isFinite(policy.independentPlateMs) ? policy.independentPlateMs : 10_000;
     const safeVisible = visible instanceof Map ? visible : new Map();
+    const evidenceById=new Map(ordered.map(({id,cue})=>[id,cue]));
+    let memberProof=null,officialProof=null;
+    function staleProof(proof,cue) {
+      if (!proof) return true;
+      const elapsed=captureTime(cue.observedAt)-captureTime(proof.observedAt);
+      return elapsed>turnBreak*1000 || elapsed<0 || number(cue,'start')-number(proof,'start')>turnBreak;
+    }
 
     const state = {
       mode: 'idle',
@@ -1449,6 +1493,7 @@
     }
     function openTurn(member, evidence, method, start) {
       resetTurn();
+      memberProof=evidenceById.get(evidence);
       state.mode = 'turn';
       state.member = member || '';
       state.memberEvidence = evidence;
@@ -1492,15 +1537,31 @@
     }
     function askHits(text) {
       const replyingToQuestion = state.lastSide === 'Q' && /[?？]$/.test(clean(state.lastText));
-      return (text.match(TURN_ASK_RE) || []).length + (TURN_ASK_KNOW_RE.test(text) && !replyingToQuestion ? 1 : 0);
+      return (text.match(TURN_ASK_RE) || []).length + (TURN_ASK_KNOW_RE.test(text) && !replyingToQuestion ? 1 : 0) +
+        (TURN_REQUEST_REPLY_RE.test(text) ? 1 : 0);
     }
 
     for (const {cue, id} of ordered) {
       const text = textOf(cue);
       const start = number(cue, 'start');
       const end = number(cue, 'end');
-      const existing = result[id];
-
+      let existing = result[id];
+      const personal=personalIndex || cue.capture==='player' || cue.capture==='tab';
+      if (personal) {
+        // Conflicting plates can veto an inherited label. Choosing another
+        // speaker still requires the independent question/identity checks below.
+        const seen=personalIndex?.forCue(cue)?.plates.filter(row=>row.members.length===1 &&
+          (row.verifiedSolo || row.split) && uniqueMember(meeting,row.members[0])) || [];
+        const conflicts=name=>seen.some(row=>row.members[0]!==name);
+        if (state.member && (staleProof(memberProof,cue) || conflicts(state.member))) resetTurn();
+        if (existing?.name && roster.includes(existing.name) && existing.evidence?.length>1 &&
+            conflicts(existing.name) && spokenMember(text)!==existing.name) {
+          delete result[id];
+          existing=undefined;
+        }
+        if (state.member && seen.some(row=>row.verifiedSolo && !row.split && !row.roles.length)) memberProof=cue;
+        if (state.officialName && staleProof(officialProof,cue)) state.officialName='';
+      }
       if (!existing && committeeEcho(meeting, text)) continue;
 
       // Break continuity across capture gaps, clock reversals (start going backward), or long silences.
@@ -1515,7 +1576,7 @@
       }
 
       // Overlapping, mixed, interrupted or gap-touching audio can carry two voices: drop the turn entirely.
-      if ((cue.flags || []).some(flag => acousticBadFlags.has(flag))) {
+      if ((cue.flags || []).some(flag => acousticBadFlags.has(flag)) || mixedHandoff(text)) {
         resetAll();
         advance(cue, '', start, end);
         continue;
@@ -1542,7 +1603,7 @@
         continue;
       }
 
-      // A missed chair handoff must not carry a member's name indefinitely.
+      // Without a fresh introduction or plate, even uninterrupted personal ASR can miss a handoff.
       if (state.mode === 'turn' && state.member && Number.isFinite(start) && Number.isFinite(state.turnAnchor) &&
           start - state.turnAnchor > maxAge) {
         state.expired = true;
@@ -1555,8 +1616,10 @@
             !/^plenary-/.test(existing.basis || '') && roster.includes(existing.name) && existing.role !== '위원장') {
           if (state.mode !== 'turn' || state.member !== existing.name || state.interrupted || state.closing || state.expired) {
             openTurn(existing.name, id, '자기소개 기반 질의 턴', start);
-          } else {
+          } else if (!personal || spokenMember(text)===existing.name || safeVisible.get(id)===existing.name ||
+              existing.evidence?.length===1) {
             state.turnAnchor = start;
+            memberProof=cue;
           }
           state.memberEvidence = id;
           state.lastSide = 'Q';
@@ -1566,6 +1629,7 @@
         } else if (existing.role && !['의원', '질의자', '의사진행자', '위원장', '답변자'].includes(existing.role) && mayUsePriorStaff(cue, existing.name)) {
           state.officialRole = existing.role;
           state.officialName = existing.name || '';
+          if (state.officialName) officialProof=cue;
           state.officialEvidence = id;
           if (state.mode === 'turn') state.lastSide = 'A';
           else if (state.mode === 'report') state.lastSide = 'R';
@@ -1588,6 +1652,7 @@
               // Only bind a staff name automatically when a specific (non-generic) role uniquely matches staffRoster.
               if (matchedStaff.name && titleFound.length >= 3) {
                 state.officialName = matchedStaff.name;
+                officialProof=cue;
                 state.officialEvidence = id;
               } else if (roleChanged) {
                 state.officialName = '';
@@ -1667,6 +1732,21 @@
       const thanksClosing = Boolean(thanked) && !(state.mode === 'turn' && state.member && thanked !== state.member);
       const chairFollowUp = TURN_CHAIR_FOLLOWUP_RE.test(text) && (state.mode === 'idle' || state.lastSide === 'C' || state.closing);
       const existingChair = existing && (existing.role === '의사진행자' || existing.role === '위원장');
+      // Asking for approval is not a declaration. A presenter can close their
+      // own report without taking the chair. Require an open report for the role.
+      const closesReport = REPORT_CONCLUSION.test(text);
+      if (!callMatch && !reportStart && !reportEnd && !existingChair && state.mode!=='member_present' &&
+          (closesReport || REPORT_APPROVAL_REQUEST.test(text))) {
+        if (!existing && state.mode==='report' && mayUsePriorStaff(cue) && !gapTouches(cue,cue,gaps) &&
+            !personalQuoted.test(text) && !/[?？]/u.test(text)) {
+          result[id] = {name:'',role:state.officialRole || '집행부(보고)',confidence:'low',
+            method:'제안 설명 중 의결 요청 또는 보고 마무리 문구 (실명 미확인)',
+            evidence:[...new Set([state.officialEvidence,id].filter(Boolean))]};
+        }
+        if (closesReport) resetAll();
+        advance(cue,text,start,end);
+        continue;
+      }
       const isChairCue = Boolean(callMatch || endMatch || reportStart || reportEnd || deptEnd || bareThanks ||
         thanksClosing || chairFollowUp || TURN_CHAIR_RE.test(text) || existingChair);
 
@@ -1789,6 +1869,7 @@
         if (!state.member && names.length === 1 &&
             uniqueMember(meeting, names[0]) && independentSightings(names[0]) && !state.interrupted) {
           state.member = names[0];
+          memberProof=cue;
           state.memberMethod = '질의 턴 중 독립 명패 관측 2회 보강';
           state.memberEvidence = state.memberEvidence || id;
           state.turnAnchor = start;
@@ -1815,7 +1896,7 @@
           }
         }
         if (!plateMember) {
-          const splitName=sustainedSplitName(personalIndex,covered,gaps,independentMs,6_500);
+          const splitName=sustainedSplitName(personalIndex,covered,gaps,independentMs,6_500,cue);
           if (splitName && uniqueMember(meeting,splitName)) {
             plateMember = splitName;
             plateMethod = '분할 화면 명패(10초+)·DB 대조 기반 질의 턴';
@@ -1904,6 +1985,12 @@
 
       // L4: Report mode attribution.
       if (state.mode === 'report') {
+        // A greeting ending with a question mark neither identifies a speaker
+        // nor cancels the invitation to present that precedes an introduction.
+        if (TURN_GREETING_RE.test(text)) {
+          advance(cue,text,start,end);
+          continue;
+        }
         const askCount = askHits(text) + (text.match(TURN_VOCATIVE_RE) || []).length;
         const ansHits = TURN_MEMBER_SPEECH_RE.test(text) ? 0 : (text.match(TURN_ANSWER_RE) || []).length;
         if ((askCount > ansHits && text.includes('?')) || TURN_MEMBER_SPEECH_RE.test(text)) {
@@ -1941,6 +2028,15 @@
 
         const briefVocativeAck = TURN_BRIEF_VOCATIVE_ACK_RE.test(text);
         const bareClosing = TURN_BARE_CLOSING_RE.test(text);
+        if (state.lastSide === 'A' && RECEIVED_REPLY.test(text)) {
+          // A brief acknowledgement after an answer could be from the member
+          // or the chair. It cannot continue the answering official's voice.
+          state.lastSide = '';
+          state.lastNamedQ = '';
+          state.strongAnswerAnchor = false;
+          advance(cue,text,start,end);
+          continue;
+        }
         if (briefVocativeAck) {
           // A brief acknowledgement ("네, 과장님.") does not identify a voice; keep turn open but abstain here.
           advance(cue, text, start, end);
@@ -1962,6 +2058,11 @@
         const vocHits = (TERMINAL.test(text) || rawAsk > 0) ? (text.match(TURN_VOCATIVE_RE) || []).length : 0;
         let askScore = rawAsk + vocHits;
         let ansScore = isMemberSpeech ? 0 : (text.match(TURN_ANSWER_RE) || []).length;
+        const requestedReply = !state.interrupted && state.lastSide==='Q' && !isMemberSpeech && !askScore &&
+          ((TURN_REQUEST_REPLY_RE.test(state.lastText) && REQUESTED_EXPLANATION.test(text)) ||
+           (QUESTION_OR_CHALLENGE.test(state.lastText) && FUTURE_ACTION_REPLY.test(text))) &&
+          !personalQuoted.test(text) && adjacent(state.lastCue,cue,gaps,policy.handoffSeconds);
+        if (requestedReply) ansScore++;
         // Citing a named member ("아까 장일남 위원님께서 말씀하신") is neutral: neither a question nor an answer.
         const cited = [...text.matchAll(TURN_CITE_MEMBER_RE)].map(match => matchRosterMember(match[1], meeting, {allowSurname: false, strictOnly: true})).filter(Boolean);
         if (cited.length) ansScore = Math.max(0, ansScore - cited.length);
@@ -1994,7 +2095,7 @@
         } else if (state.lastSide === 'Q') {
           // Never blindly flip Q -> A (과장/실장) on a '?' ending when there is zero executive answer evidence;
           // a member frequently continues their own declarative statement after a rhetorical or multi-chunk question.
-          if (!/[?？]$/u.test(state.lastText.trim()) && !TURN_REQUEST_REPLY_RE.test(state.lastText)) {
+          if (!/[?？]$/u.test(state.lastText.trim()) && !TURN_REQUEST_REPLY_RE.test(state.lastText) && !FUTURE_ACTION_REPLY.test(text)) {
             side = 'Q';
             weak = true;
           }
@@ -2051,16 +2152,20 @@
           if (TURN_MEMBER_CLOSING_RE.test(text)) state.closing = true;
         } else if (side === 'A' && mayUsePriorStaff(cue) && !(weak && state.interrupted) && (!weak || state.strongAnswerAnchor)) {
           const role = state.officialRole || '집행부(답변)';
-          const name = state.officialName && !isReplacementReply ? state.officialName : '';
+          const name = state.officialName && !isReplacementReply && !requestedReply && !weak ? state.officialName : '';
           result[id] = {
             name,
             role,
             confidence: weak ? 'low' : 'medium',
-            method: weak ? '질의 턴 직전 화자 교대 답변 추정 (원음 확인 필요)' : '질의 턴 집행부 답변 패턴 일치 (원음 확인 필요)',
-            evidence: [...new Set([state.officialEvidence || state.memberEvidence, id].filter(Boolean))],
+            method: requestedReply ? '질의·설명 요청 직후 이어진 집행부 답변 표현 (실명 미확인)' :
+              weak ? '질의 턴 직전 화자 교대 답변 추정 (원음 확인 필요)' : '질의 턴 집행부 답변 패턴 일치 (원음 확인 필요)',
+            evidence: [...new Set([state.officialEvidence || state.memberEvidence,
+              (requestedReply || weak) && idOf(state.lastCue), id].filter(Boolean))],
           };
           state.lastSide = 'A';
-          if (!weak) state.strongAnswerAnchor = true;
+          // An explicit promise of future action ends the response. A following
+          // evaluation must carry its own speaker evidence.
+          if (!weak) state.strongAnswerAnchor = !FUTURE_ACTION_REPLY.test(text);
           state.lastNamedQ = '';
         } else if (side) {
           state.lastSide = side;
@@ -2102,6 +2207,42 @@
     if (!meeting||!Array.isArray(cues)||!speakerReview?.guesses) return {result,state:null};
     const ordered=orderedCues(cues),byId=new Map();
     for (const row of ordered) { if (byId.has(row.id)) return {result,state:null}; byId.set(row.id,row.cue); }
+    // Isolate every source of inferred names, including chair calls, future OCR
+    // corroboration and adjacent text, before running any attribution rule.
+    const isCut=row=>row?.personalPlate===true && row.sceneCut===true;
+    const cuts=(Array.isArray(observations)?observations:[]).filter(isCut)
+      .map(row=>captureTime(row.capturedAt)).filter(Number.isFinite).sort((a,b)=>a-b);
+    if (cuts.length) {
+      const scenes=new Map();
+      function sceneAt(time) {
+        let low=0,high=cuts.length;
+        while (low<high) {
+          const mid=(low+high)>>>1;
+          if (cuts[mid]<=time) low=mid+1; else high=mid;
+        }
+        return low;
+      }
+      for (const {cue,start} of ordered) {
+        const at=captureTime(cue.observedAt),end=at+Math.round((number(cue,'end')-start)*1000);
+        const index=sceneAt(at);
+        // Cues and shots use half-open intervals. A mixed or unclocked cue
+        // cannot seed either side. Manual and official labels stay on the source cue.
+        if (!(end>at) || end>cuts[index]) continue;
+        if (!scenes.has(index)) scenes.set(index,{rows:[],plates:[]});
+        scenes.get(index).rows.push(cue);
+      }
+      for (const row of observations) {
+        const at=captureTime(row?.capturedAt);
+        if (!isCut(row) && Number.isFinite(at)) scenes.get(sceneAt(at))?.plates.push(row);
+      }
+      let state=null;
+      for (const [index,{rows,plates}] of scenes) {
+        const scene=attributeWithState(meeting,rows,plates,gaps);
+        Object.assign(result,scene.result);
+        if (index===cuts.length) state=scene.state;
+      }
+      return {result,state};
+    }
     const safeGaps=Array.isArray(gaps)?gaps:[],raw=speakerReview.guesses(meeting,cues);
     // A personal playback interruption ends its visual evidence without undoing earlier observations.
     const boundaries=(Array.isArray(observations)?observations:[]).filter(row=>row?.boundary===true)
@@ -2208,6 +2349,18 @@
       .filter(row=>(row?.boundary===true && row?.personalPlate!==true) || row?.interrupted===true)
       .map(row=>captureTime(row.capturedAt)).filter(Number.isFinite);
     const state=meetingTurnModel(meeting,ordered,result,observations,safeGaps,visible,mayUsePriorStaff,ocrConflicts,turnBoundaries,personalIndex);
+    // Apply approved office spellings to unnamed suggestions only after all
+    // identity decisions. Corrected labels never enter the roster or turn state.
+    if (policy.officeCorrections) {
+      for (const {id,cue} of ordered) {
+        const suggestion=result[id];
+        if (!suggestion?.role || suggestion.name || cue.speakerConfirmed || cue.speaker?.name ||
+            typeof cue.speaker==='string' || cue.source==='minutes_aligned') continue;
+        if (Object.hasOwn(policy.officeCorrections,suggestion.role)) {
+          result[id]={...suggestion,role:policy.officeCorrections[suggestion.role]};
+        }
+      }
+    }
     return {result,state};
   }
   function registeredVodHref(reference) {

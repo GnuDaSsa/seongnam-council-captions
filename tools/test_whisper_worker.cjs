@@ -174,3 +174,25 @@ test('silence and declared music stay blank; unresolved voiced audio is recorded
   await h.send({type:'audio',samples:loud,start:12,end:16});
   assert.equal(h.messages.at(-1).text,'다음 발언입니다.');
 });
+
+test('long voiced clips that only repeat meeting hints get one clean Korean decode and never seed the next cue', async()=>{
+  const samples=new Float32Array(16000*10).fill(0.09);
+  const h=harness({outputs:['경제환경위원회 경제환경위원회','저희가 민원을 접수했습니다.','경제환경위원회','경제환경위원회','이어서 말씀드립니다.']});
+  await h.send({type:'init',quality:'shared-grade',hints:'경제환경위원회. 회의 안건: 예산안'});
+  await h.send({type:'audio',samples,start:0,end:10,catchUp:true});
+  assert.equal(h.messages.at(-1).text,'저희가 민원을 접수했습니다.');
+  assert.deepEqual([...h.decodes[1].options.decoder_input_ids],[9,10,11,12]);
+  assert.equal(h.decodes[1].options.num_beams,1);
+  await h.send({type:'audio',samples,start:10,end:20});
+  assert.equal(h.messages.at(-1).rejected,true);
+  await h.send({type:'audio',samples,start:20,end:30});
+  assert.ok(!h.decodes[4].options.decoder_input_ids.includes(' 경제환경위원회'));
+  assert.equal(h.decodes.length,5);
+});
+test('do not discard a short committee name or a complete introduction',async()=>{
+  const h=harness({outputs:['예산결산특별위원회','예산결산특별위원회 위원장입니다.']});
+  await h.send({type:'init',quality:'shared-grade',hints:'예산결산특별위원회. 회의 안건: 일반회계'});
+  for(const n of [2,10]) await h.send({type:'audio',samples:new Float32Array(n*16000).fill(.08),start:0,end:n});
+  assert.equal(h.decodes.length,2);
+  assert.equal(h.messages.at(-1).text,'예산결산특별위원회 위원장입니다.');
+});

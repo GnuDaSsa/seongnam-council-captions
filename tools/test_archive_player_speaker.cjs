@@ -278,3 +278,27 @@ test('starts VOD OCR when a verified transcript supplies the first roster during
   assert.equal(page.observes.length,1);
   assert.deepEqual([...page.observes[0].meeting.members],['서은경']);
 });
+
+test('an earlier budget hearing does not assume today’s committee roster', async()=>{
+  const data=vod('9101',{title:'제1차 예산결산특별위원회',date:'2026-08-20'});
+  const page=await open('9101',{'/data/vod-catalog.json':{meetings:[data]},
+    '/api/live/schedule':{meetings:[{title:'예산결산특별위원회',scheduledAt:'2026-12-15T09:30:00+09:00',
+      members:['이군수','장일남'],memberRoster:{basis:'official-member-directory'}}]}});
+  assert.doesNotMatch(page.start().hints,/이군수|장일남/);
+  assert.equal(page.observes.length,0);
+});
+test('a camera cut is recorded on the media clock even if OCR has not completed',async()=>{
+  const data=vod('9101',{members:['이군수','안극수']});
+  const seen=[];
+  const page=await open('9101',{'/data/vod-catalog.json':{meetings:[data]}},
+    {attribute(_m,_c,obs){seen.push(obs);return {};}});
+  page.start();
+  const lease=page.observes.at(-1);
+  lease.onObservation({sceneCut:true,interrupted:true,mediaTime:5,matchedMembers:['이군수'],roles:[],usable:true});
+  lease.onObservation({mediaTime:4,matchedMembers:['이군수'],roles:[],usable:true});
+  page.emit('after',5,'과장님, 이 사업은 언제 시작했나요?');
+  const latest=seen.at(-1).at(-1);
+  assert.equal(latest.sceneCut,true);
+  assert.equal(latest.interrupted,true);
+  assert.equal(latest.visibleMembers.length,0);
+});

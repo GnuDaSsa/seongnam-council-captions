@@ -638,6 +638,10 @@ async function run() {
   assert.match(latestCaptionSpeaker(),/정연화 위원 · 추정/);
   assert.match(el('minutes-preview').textContent,/명패 판독 전에 수정한 발언/);
   assert.doesNotMatch(el('minutes-preview').textContent,/정연화 위원/,'nameplates do not confirm the minutes speaker');
+  firstOcr.options.onObservation({...observation(23,[]),sceneCut:true,interrupted:true});
+  assert.equal(speakerInputs.at(-1).at(-1).sceneCut,true,'cut reaches attribution immediately');
+  firstOcr.options.onObservation(observation(22,['정연화']));
+  assert.equal(latestCaptionSpeaker(),'발언자 미확인','late old OCR cannot restore the previous speaker');
   firstOcr.options.onObservation(observation(25,[]));
   assert.equal(latestCaptionSpeaker(),'발언자 미확인','an unreadable current frame clears the old inferred speaker');
   assert.equal(speakerInputs.at(-1).at(-1).matchedMembers.length,0,'a gap in visual evidence cuts off carry-over');
@@ -769,9 +773,12 @@ async function run() {
     ['15:28:59', '총 6건 10535만 원 삭감에 대하여 의견이 나눠져 있으므로 가구결정을 위한 표결의 폐결을 하도록 하겠습니다.'],
     ['15:29:15', '본사과만에 대하여 찬상하시는 의원님은 그수하여 주시기 바랍니다.']
   ];
+  let firstVoteNode;
   for (const [index,[time,text]] of voteCues.entries()) {
     active.onCue({id:`vote-${index}`,start:index*16,end:(index+1)*16,stage:'refined',text,rawText:text,
       observedAt:Date.parse(`2026-12-07T${time}+09:00`)});
+    firstVoteNode ??= el('live-captions').children[0];
+    assert.equal(el('live-captions').children[0],firstVoteNode,'a new cue must not rebuild an unchanged earlier vote row');
   }
   const voteRows = el('live-captions').children;
   assert.deepEqual(voteRows.map(row=>row.children[0].textContent.match(/\d+/g).join(':')),voteCues.map(([time])=>time));

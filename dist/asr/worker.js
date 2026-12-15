@@ -3,7 +3,7 @@ import './quality.js';
 const TRANSFORMERS = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
 const SMALL_REVISION = '2d67713f236afa48a18992566e7647f6ca848e13';
 const councilTerms = '성남시의회 회의 발언입니다. 의장, 의원, 위원장, 성남시, 예산, 조례, 집행부.';
-let transcriber, sharedGrade, meetingTokens, decoderPrefix, previousText='', previousEnd=null;
+let transcriber, sharedGrade, meetingTokens, decoderPrefix, previousText='', previousEnd=null, committeeHint='';
 
 // Trim only quiet edges and keep 300 ms of context, including quiet syllables.
 function speechSamples(samples) {
@@ -91,7 +91,7 @@ async function recognizeSmall(data) {
   const speech=speechSamples(data.samples);
   const silenceLinked=Number.isFinite(data.silenceStart) && data.silenceStart<=data.start &&
     data.start-data.silenceStart<=12 && Math.abs(data.silenceStart-previousEnd)<0.3;
-  const prior=previousEnd!==null && (Math.abs(data.start-previousEnd)<0.3 || silenceLinked) ? previousText : '';
+  const prior=!data.resetContext && previousEnd!==null && (Math.abs(data.start-previousEnd)<0.3 || silenceLinked) ? previousText : '';
   previousText=''; previousEnd=data.end;
   if (!speech) return {text:'',rejected:false};
   const {audio,voicedSeconds}=speech;
@@ -109,7 +109,21 @@ async function recognizeSmall(data) {
   const decoded=await decode(firstBeams);
   let text=spoken(decoded);
   if (decoded && !text) return {text:'',rejected:false};
-  if (suspectText(text) || (!text && voicedSeconds>=2.4)) {
+  // VOD 5483 30:32: across several speakers Whisper echoed only the
+  // committee name. Never propagate a repeated hint into the next prompt.
+  const hintOnly=value=>{
+    const s=letters(value);
+    return !!committeeHint && !!s && s.length%committeeHint.length===0 &&
+      s===committeeHint.repeat(s.length/committeeHint.length) &&
+      (voicedSeconds>=4 || (voicedSeconds>=2 && s.length>committeeHint.length));
+  };
+  if (hintOnly(text)) {
+    try {
+      const fresh=spoken(await decode(1,input_features,audio.length,decoderPrefix.transcribe));
+      if (!fresh || hintOnly(fresh) || suspectText(fresh)) return {text:'',rejected:true};
+      text=fresh;
+    } catch {return {text:'',rejected:true};}
+  } else if (suspectText(text) || (!text && voicedSeconds>=2.4)) {
     // As in the shared producer, spend extra decoding on suspicious audio only.
     // Keeping the current meeting hints without the last utterance limits repeated spillover.
     const retryPrompt=[decoderPrefix.previous,...meetingTokens,...decoderPrefix.transcribe];
@@ -132,7 +146,7 @@ async function recognizeSmall(data) {
       } catch { /* An optional split must not discard the completed first pass. */ }
     }
   }
-  const rejected=suspectText(text) || (!text && voicedSeconds>=2.4);
+  const rejected=hintOnly(text) || suspectText(text) || (!text && voicedSeconds>=2.4);
   if (text && !rejected) previousText=text.slice(-300);
   return {text,rejected};
 }
@@ -166,6 +180,7 @@ self.onmessage = async ({data}) => {
       }
       const hints=typeof data.hints==='string' ? data.hints.slice(0,500).trim() : '';
       meetingTokens=decoderPrefix=undefined;
+      committeeHint=letters(hints.match(/(?:의회운영|행정교육|경제환경|문화복지체육|도시건설|예산결산특별|윤리특별)위원회|본회의/u)?.[0] || '');
       if (sharedGrade || (data.mediaTimeline && hints)) {
         const {tokenizer}=transcriber;
         meetingTokens=contextTokens(councilTerms+' '+hints).slice(0,72);
