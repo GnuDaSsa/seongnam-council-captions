@@ -100,6 +100,19 @@
     }
     return changes===1;
   }
+  // At the lower image edge only the onset and vowel can remain above
+  // the crop. Never replace a visible final consonant or guess a surname.
+  function croppedPrefix(text,roster,staff) {
+    const pair=String(text||'').normalize('NFC').replace(/\s/gu,'');
+    if (!/^[가-힣]{2}$/u.test(pair)) return '';
+    const fits=name=>name.length>=2 && [...pair].every((letter,i)=>{
+      const code=letter.charCodeAt(0)-0xac00;
+      return letter===name[i] || (code%28===0 && code===Math.floor((name.charCodeAt(i)-0xac00)/28)*28);
+    });
+    const candidates=roster.filter(fits);
+    if (candidates.length!==1 || candidates[0].length!==3 || officeRoles.some(fits) || [...staff].some(fits)) return '';
+    return candidates[0];
+  }
   function observation(meeting, readings, divided, capturedAt) {
     const roster=(meeting.members || []).filter(name=>/^[가-힣]{2,4}$/u.test(name));
     const members=new Set(roster.filter((name,index)=>roster.indexOf(name)===index && roster.lastIndexOf(name)===index));
@@ -110,8 +123,18 @@
     const matchPlate=root.CouncilNameCorrection?.matchPlate || nodeNameCorrection?.matchPlate;
     const excludeNames=[...staffNames];
     let ambiguousLine=false;
-    for (const {text,confidence,regionKey,sign} of readings) {
+    for (const {text,confidence,regionKey,sign,clippedPrefix} of readings) {
       if (!Number.isFinite(confidence) || confidence<35) continue;
+      if (clippedPrefix) {
+        if (!divided || !regionKey || confidence<78 || !Number.isInteger(sign) || sign<0) continue;
+        const match=croppedPrefix(text,roster,staffNames);
+        if (!match) continue;
+        const key='prefix/'+sign+'/'+match;
+        if (!fragments.has(key)) fragments.set(key,new Set());
+        fragments.get(key).add(regionKey);
+        if (fragments.get(key).size>=2) names.set(match,confidence);
+        continue;
+      }
       for (const line of String(text || '').split(/\n/u)) {
         const plate=hangul(line);
         if (!plate) continue;
@@ -325,7 +348,7 @@
       if (readings.length>=fallback.length) return false;
       const result=await recognize(region);
       if (!result) return false;
-      readings.push(detected ? {...result,regionKey:region.join(','),sign} : result);
+      readings.push(detected ? {...result,regionKey:region.join(','),sign,clippedPrefix:detected==='prefix'} : result);
       return true;
     };
     const current=()=>{
@@ -429,6 +452,15 @@
       if (angled.length && !boxes.some(([x])=>x>=.5) &&
           !await read([.79,.883,.156,.1,0,180],false)) return current();
       if (angled.length && complete()) return current();
+    }
+    // If the desk slopes down to the right, the last glyph can disappear
+    // below the frame. Re-read the first two with independent crop margins.
+    if (divided && !framed) for (const box of pending) {
+      const [x,y,w,h,a]=box;
+      if (y+h<.997 || a>-3 || a< -11 || w<h*1.75 || w>h*2.65 || w<.085 || x<w*.03 || x+w>.997) continue;
+      sign=boxes.indexOf(box);
+      if (!await read([x-w*.02,y-h*.08,w*.70,h*1.08,a-7,125],'prefix') ||
+          !await read([x-w*.01,y-h*.04,w*.68,h*1.04,a-5,100],'prefix') || complete()) return current();
     }
     // When the bottom of an angled plaque is cropped by the feed, allow
     // space above the letters, keeping the lower strokes at the frame edge.

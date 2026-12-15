@@ -485,3 +485,26 @@ test('a reduced three-glyph desk in the framed close-up uses the panel scale, ne
   assert.equal(detectPlates(pixels,width,height,'left').length,0);
   assert.equal(detectPlates(pixels,width,height,'right').length,1);
 });
+
+test('cropped bottom: two different prefix reads may lose final consonants but never resolve a tie',async()=>{
+  const {readPlates}=require('../dist/live-nameplate-ocr.js');
+  const sample=async (members,words,extra={},y=.945)=>{
+    const box=[.527,y,.116,.055,-5,150];let count=0;
+    const row=await readPlates({members,...extra},[box],true,capturedAt,async ([x,top,width])=>{
+      if(x>.51&&x<.55&&top>.92&&width<.09) return reading(words[count++]||'',89);
+      return reading('',0);
+    },'center');
+    assert.equal(row.usable,false);
+    return row.matchedMembers;
+  };
+  const roster=['한창원','한정수'];
+  assert.deepEqual(await sample(roster,['하 차','한 차']),['한창원']);
+  assert.deepEqual(await sample(roster,['하 차','하 차']),['한창원']);
+  assert.deepEqual(await sample(roster,['하 차','']),[]);
+  assert.deepEqual(await sample(roster,['하','하']),[]);
+  assert.deepEqual(await sample(roster,['하처','하처']),[]);
+  assert.deepEqual(await sample(roster,['할차','할차']),[]);
+  assert.deepEqual(await sample([...roster,'하찬호'],['한차','하차']),[]);
+  assert.deepEqual(await sample(roster,['하차','하차'],{staffRoster:[{name:'하찬호'}]}),[]);
+  assert.deepEqual(await sample(roster,['하차','하차'],{},.91),[]);
+});
