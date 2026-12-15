@@ -336,3 +336,11 @@ for (const untouched of ['자연 지리를 설명드린 겁니다.', '토지 지
     assert.equal(correction.correct(raw,options).text,raw);
   for (const raw of ['AI역신국 소관 심사', '성남시상권할성화재단의 예산']) assert.equal(result(raw),raw);
 }
+
+{
+  const budget=correction.meetingOptions({title:'예산결산특별위원회'});
+  const raw='예산이 자금아치 1251억이 넘어요.';
+  assert.equal(correction.correct(raw,budget).text,'예산이 자그마치 1251억이 넘어요.');
+  assert.equal(correction.correct('자금아치 1251억이 넘어요.',budget).text,'자금아치 1251억이 넘어요.');
+  assert.equal(correction.correct(raw).text,raw);
+}

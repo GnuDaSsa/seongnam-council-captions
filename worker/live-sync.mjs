@@ -87,7 +87,7 @@ export function createLiveSync({extractLiveAudio, fetcher=fetch, clock=Date.now}
     const joined = new Uint8Array(size);
     joined.set(parts[0]);
     if (count === 2) joined.set(parts[1], parts[0].length);
-    const clip = extractLiveAudio(joined);
+    const clip = extractLiveAudio(joined,count===2 ? parts[0].length : 0);
     requireValid(clip.audio instanceof Uint8Array && clip.audio.length && clip.audio.length <= 1048576 &&
       Number.isFinite(clip.duration) && clip.duration > 0 && clip.duration <= 12.5);
     return clip;

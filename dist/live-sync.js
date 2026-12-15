@@ -227,11 +227,11 @@
           try {
             const bytes=new Uint8Array(prev.bytes.length+item.bytes.length);
             bytes.set(prev.bytes);bytes.set(item.bytes,prev.bytes.length);
-            const clip=root.CouncilExtractAudio(bytes);
+            const clip=root.CouncilExtractAudio(bytes,prev.bytes.length);
             pendingPair=null;root.clearTimeout(pairTimer);
             submit({...prev,count:2,bytes:null,clip});
             return;
-          } catch { /* The source reset its packet counter. Process separately. */ }
+          } catch { /* Keep two separate jobs when timing or frame boundaries disagree. */ }
         }
         flushPair();
       }

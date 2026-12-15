@@ -91,6 +91,60 @@ const discrepancy=[cue('estimate',0,14,'이번 공사비 내역을 보면 전체
   cue('difference',14,28,'그 차액 8억 원이 어디로 갔는지 모르겠어요.'),
   cue('argument',28,42,'저는 사업을 얼마나 제대로 추진하고 있는지를 말씀드리는 겁니다.')];
 const panel=Array.from({length:9},(_,i)=>plate(.15+5.2*i));
+const pieces=[cue('a',0,6,'전체 예산은 42억 원이에요. 별도 회계 통장'),
+  cue('b',6,10,'잔액과 원금을 더하면 그렇습니다.'),
+  cue('c',10,17,'그래서 제가 자료를 대조하면서 애를 많이'),
+  cue('d',17,18,'썼거든요.'),cue('e',18,20,'그런데 이상하게도 차...'),
+  cue('f',20,25,'서로 금액이 맞지 않아서 납득하기 어렵습니다.')];
+test('short fragments supply review context without naming uncertain or unrelated speech',()=>{
+  const out=read(pieces,panel);
+  for (const id of ['a','b','c','d','f']) {
+    assert.equal(out[id]?.name,'남가람',id);
+    assert.equal(out[id].basis,'continuous-plate-opinion');
+    assert.deepEqual(out[id].evidence,pieces.map(p=>p.id));
+  }
+  assert.ok(!out.e?.name);
+  const low=pieces.map((p,i)=>[0,2].includes(i)?{...p,flags:['low_confidence']}:p);
+  const guarded=read(low,panel);
+  assert.ok(!guarded.a?.name && !guarded.c?.name && !guarded.d?.name);
+  assert.equal(guarded.f?.name,'남가람');
+  const weak=(id,s,e,t)=>cue(id,s,e,t,{flags:['low_confidence']});
+  const short=[weak('g',0,4,'무려 42억이 넘어요.'),weak('h',4,6,'현재 보유한 원금...'),
+    cue('i',6,10,'통장 잔액과 기금 전체를 더하�'),weak('j',10,16,'제가 자료를 보면서 분석하느라 저도'),
+    cue('k',16,19,'저희도 애를 많이 썼거든요.'),cue('l',19,20,'그런데 이상하게도'),pieces.at(-1)];
+  const final=read(short,panel);
+  assert.deepEqual(short.filter(p=>final[p.id]?.name).map(p=>p.id),['f']);
+});
+test('a clipped syllable after a connective may get a full stop at the audio boundary',()=>{
+  const withBridge=text=>read(pieces.map(p=>p.id==='e'?cue('e',18,20,text):p),panel);
+  for(const text of ['그런데 이상하게도 차.', '하지만 전혀 다르게 계。']) {
+    const out=withBridge(text);
+    assert.equal(out.f?.name,'남가람',text);
+    assert.ok(!out.e?.name);
+  }
+  for (const text of ['그런데 검토했습니다.', '그래서요.', '그런데 맞아요.', '그런데 그렇게요.', '그런데 제가요.', '하지만 그건 아니죠.']) {
+    assert.ok(!withBridge(text).f?.name,text);
+  }
+});
+test('fragmented review cannot cross a response, uncertain handoff, stale view or confirmed row',()=>{
+  for (const text of ['맞습니다.','네, 바로 검토하겠습니다.','저희도 사업을 추진했습니다.',
+    '다른 의원님 질의해 주십시오.','민나래 의원 말씀입니다.','거기 누구 계세요? 네.','오늘 인사드립니다.']) {
+    const out=read(pieces.map(p=>p.id==='d'?cue('d',17,18,text):p),panel);
+    assert.ok(!out.f?.name,text);
+  }
+  for (const text of ['전체 예산은 42억 원으로 계상했습니다.', '올해 시설비로 42억 원을 집행했습니다.',
+    '이 사업은 42억 원을 신청한 상태입니다.', '저희 쪽에서 42억을 지급합니다.']) {
+    const out=read(pieces.map(p=>p.id==='a'?cue('a',0,6,text):p),panel);
+    assert.ok(!out.a?.name && !out.f?.name,text);
+  }
+  for(const extras of [{speakerConfirmed:true},{speaker:{confirmed:true}},{source:'minutes_aligned'},
+    {flags:['mixed_speaker']},{flags:['severe_uncertainty']},{flags:['audio_gap']}]) {
+    assert.ok(!read(pieces.map(p=>p.id==='d'?{...p,...extras}:p),panel).f?.name);
+  }
+  for(const views of [[...panel,cut(17.5)],[...panel,plate(19,'민나래')],[...panel,plate(14,'남가람',['국장'])],
+    panel.slice(0,2),[...panel,{...cut(11),sceneCut:false}]]) assert.ok(!read(pieces,views).f?.name);
+  assert.ok(!read(pieces,panel,[{start:at(15),end:at(16)}]).f?.name);
+});
 test('evidence, a personal review and a critical assessment can identify the same short uninterrupted discussion',()=>{
   for(const rows of [review,discrepancy]) {
     for(const views of [panel,panel.map(p=>({...p,roles:['국장','과장']})),[cut(.04),...panel]]) {

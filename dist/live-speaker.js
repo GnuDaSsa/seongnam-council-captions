@@ -3007,45 +3007,90 @@
   // A review can be divided into the figures, the speaker's own analysis,
   // and the conclusion. Require all three kinds of evidence, not just figures.
   function reviewExchange(meeting,ordered,plates,gaps,result,eligible,cuts,stops) {
-    const recent=[];
+    const recent=[],fragments=[];
+    function mark(rows,panel) {
+      if (!panel || rows.some(r=>result[r.id] && result[r.id].role!=='질의자' && result[r.id].name!==panel.name)) return;
+      const evidence=rows.map(r=>r.id);
+      for (const row of rows) if (!row.contextOnly && !result[row.id]?.name) {
+        result[row.id]={name:panel.name,role:'의원',confidence:'low',basis:'continuous-plate-opinion',
+          method:'연속 분할 명패와 자료 검토·본인 의견 대조 (추정)',evidence};
+      }
+    }
+    // Small ASR chunks can split a noun phrase or a sentence ending between
+    // OCR samples. Check the full span once the speaker reaches a judgment.
+    function fragment(row) {
+      const {cue,words,at,end,source,personal,critique}=row;
+      const prev=fragments.at(-1);
+      if (prev && (!adjacent(prev.cue,cue,gaps,.45,.1) || fragments.length>=8 || end-fragments[0].at>32000 ||
+          [...cuts,...stops].some(t=>t>=prev.end && t<=at))) fragments.length=0;
+      const financial=source || measureSubject.test(words) || /보유|회계|기금|원금|예탁|합계|합산/u.test(words);
+      const continuation=fragments.length && !/[.。!！]$/u.test(prev.words) &&
+        /^(?:[가-힣]{1,4}(?:거든요|더라고요|는데요|어요|았어요)|(?:이제)?저희도[^.!。！]{1,12}(?:했|썼|봤|들었)거든요)[.。]?$/u.test(words);
+      // A recognizer can punctuate a single cut-off syllable at a packet
+      // boundary. Allow a short adverbial lead-in only, never a complete reply.
+      const clipped=end-at<=2600 && /(?:게|도|며|고)\s+[가-힣][.。]$/u.test(cue.text) &&
+        !/[요죠다네예][.。]$/u.test(words);
+      const link=/^(?:근데|그런데|하지만|그래서|그러면|반면에)[^.!。！]{0,14}(?:\.{3}|…)?$/u.test(clipped?words.slice(0,-1):words);
+      if (end-at>8500 || personalReplyCue.test(words) || /(?:제가|저는|본의원|본위원)(?:요|죠)[.。]?$/u.test(words) || /(?:저희도|부서에서).{0,20}(?:사업|시행|반영|조치|추진|집행|검토)|^(?:예|네|맞습니다|그렇습니다|아닙니다)(?:[,.。]|$)/u.test(words) ||
+          !(financial || personal || continuation || link || measuredValue.test(words) || /비교|대조|분석|산출|정리/u.test(words))) {
+        fragments.length=0; return;
+      }
+      if (!fragments.length && !measuredValue.test(words)) return;
+      row.contextOnly ||= (continuation && (prev.contextOnly || words.includes('저희도'))) ||
+        clipped || (link && !financial && !personal) || /�|\.{3}|…/u.test(words);
+      fragments.push(row);
+      if (!critique || row.contextOnly || fragments.length<4) return;
+      const first=fragments[0],middle=fragments.slice(1,-1);
+      const own=middle.findIndex(r=>r.personal);
+      if (own<0 || !middle.slice(own,own+2).some(r=>r.source) ||
+          !/비교|대조|분석|정리|검토|산출|살펴|확인/u.test(middle.slice(own,own+2).map(r=>r.words).join('')) ||
+          !(first.amount || middle.slice(0,own).some(r=>measureSubject.test(r.words)))) return;
+      const seen=coveredPersonalPlates(plates,first.at,end);
+      if (seen.length>=3 && seen[0].time-first.at<=5200 && end-seen.at(-1).time<=5200) {
+        mark(fragments,exchangePanel(meeting,seen));
+      }
+      fragments.length=0;
+    }
     for (const {id,cue} of ordered) {
-      const text=eligible(cue)?registeredStaffText(cue):'',words=text.replace(/\s/g,'');
+      // Low-confidence fragments can supply context but cannot receive a name.
+      const weak=cue.flags?.includes('low_confidence');
+      const heard=weak?{...cue,flags:cue.flags.filter(f=>f!=='low_confidence')}:cue;
+      const text=eligible(heard)?registeredStaffText(heard):'',words=text.replace(/\s/g,'');
       const at=captureTime(cue.observedAt),end=at+1000*(number(cue,'end')-number(cue,'start'));
       const prev=recent.at(-1);
       if (prev && (!adjacent(prev.cue,cue,gaps,1,0.1) || cuts.some(t=>t>=prev.end && t<=at) ||
           stops.some(t=>t>=prev.end && t<=at))) recent.length=0;
       if (recent.length===4) recent.shift();
-      if (!text || !(end>at) || gapTouches(cue,cue,gaps) || !cleanPersonalMemberCue(cue) ||
+      if (!text || !(end>at) || gapTouches(cue,cue,gaps) || !cleanPersonalMemberCue(heard) ||
           TURN_CHAIR_RE.test(text) || TURN_MEMBER_CLOSING_RE.test(text) || personalOtherIntro.test(text) ||
           text.match(TURN_ANSWER_RE) || visualMixed.test(text) || ANSWER_TO_OTHER.test(text) ||
+          // A staff budget report can immediately precede a member's analysis
+          // on the same split screen. Do not link across an execution report.
+          /(?:계상|책정|편성|집행|신청|지급|반영|배정|교부|산정|요청)(?:했(?:습니|고|으며|는데)|하(?:였|겠|고있)|합니|한(?:상태|사항|내용|것|바)입니)|(?:지금|방금)?(?:말씀|설명|안내)해주신/u.test(words) ||
           /[?？]|님|저희(?:가|는|부서)|보고드|답변|제출하|추진하겠|말씀하셨|말씀하신|(?:^|[.。!！])(?:예|네)[,，.。!！]/u.test(words) ||
           meeting.members.some(m=>words.includes(m)) || stops.some(t=>t>=at && t<end)) {
-        recent.length=0; continue;
+        recent.length=0; fragments.length=0; continue;
       }
       const changes=cuts.filter(t=>t>at && t<end);
       const seen=coveredPersonalPlates(plates,at,end);
-      if (changes.length) recent.length=0;
-      // At most one frame-clock tick at the start, with no pre-cut reading.
-      if (!seen.length || seen[0].time-at>6500 || end-seen.at(-1).time>6500 ||
-          changes.length>1 || changes[0]>at+250 || seen[0].time<changes[0]) { recent.length=0; continue; }
       const amount=measuredValue.test(words) && (measureSubject.test(words) || businessIssue.test(words));
       const source=/자료|표|내역|수치|계산|통계|금액|숫자|차액|규모/u.test(words);
       const personal=/(?:제가|저는|제생각|본의원|본위원)/u.test(words);
       const analysis=personal && (source && /정리|분석|검토|산출|대조|비교|확인|살펴/u.test(words) ||
         /(?:얼마나|어떻게|제대로|과연)[^.!。！]{1,40}(?:는지|인지)/u.test(words));
       const critique=(source || amount) && /(?:모르겠|불분명|불투명|납득|의문|이상하|잘못|맞지않|겠죠|잖아)/u.test(words);
+      if (changes.length) { recent.length=0; fragments.length=0; }
+      else fragment({id,cue:heard,at,end,words,source,personal,amount,critique,contextOnly:weak});
+      // At most one frame-clock tick at the start, with no pre-cut reading.
+      if (weak || !seen.length || seen[0].time-at>6500 || end-seen.at(-1).time>6500 ||
+          changes.length>1 || changes[0]>at+250 || seen[0].time<changes[0]) { recent.length=0; continue; }
       if (!amount && !analysis && !critique && !(source && recent.length)) { recent.length=0; continue; }
       recent.push({id,cue,at,end,amount,analysis,critique});
       const first=recent[0];
       if (recent.length<3 || !first.amount || end-first.at>48000 ||
           !recent.some(r=>r.analysis) || !recent.some(r=>r.critique)) continue;
       const panel=exchangePanel(meeting,coveredPersonalPlates(plates,first.at,end));
-      if (!panel || recent.some(r=>result[r.id] && result[r.id].role!=='질의자' && result[r.id].name!==panel.name)) continue;
-      const evidence=recent.map(r=>r.id);
-      for (const row of recent) if (!result[row.id]?.name) {
-        result[row.id]={name:panel.name,role:'의원',confidence:'low',basis:'continuous-plate-opinion',
-          method:'연속 분할 명패와 자료 검토·본인 의견 대조 (추정)',evidence};
-      }
+      mark(recent,panel);
     }
   }
   // Link a specific criticism to a request for an explanation. Role evidence

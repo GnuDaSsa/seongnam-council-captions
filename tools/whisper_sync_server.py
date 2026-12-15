@@ -76,11 +76,17 @@ def transcribe(model, pcm):
     # budget clips. Post-processing can use meeting vocabulary after ASR.
     segments, _ = model.transcribe(
         pcm, language='ko', beam_size=2, temperature=0.0,
-        condition_on_previous_text=False, max_new_tokens=max(32, int(duration * 10)),
+        # Token boundaries can fall in the middle of a Korean syllable.
+        # A tight 32-token limit truncated short but fast speech on the floor.
+        condition_on_previous_text=False, max_new_tokens=min(176, max(88, round(duration * 17))),
         vad_filter=True, vad_parameters={'min_silence_duration_ms': 400, 'speech_pad_ms': 250})
     result = []
     for seg in segments:
         raw, text, flags = quality_decision(seg)
+        if '\ufffd' in text:
+            text = text.replace('\ufffd', '').strip()
+            if 'low_confidence' not in flags:
+                flags.append('low_confidence')
         compact = re.sub(r'[\W_]+', '', raw)
         if (not compact or len(raw) > 2000
                 or {'repetition', 'severe_uncertainty'}.intersection(flags)

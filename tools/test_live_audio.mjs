@@ -55,3 +55,16 @@ test('rejects invalid, truncated, discontinuous, changing and oversized streams'
     assert.throws(() => extractLiveAudio(bad), /invalid live audio/i);
   }
 });
+
+test('a paired HLS input tolerates a counter reset only at the exact boundary with continuous audio PTS',()=>{
+  const one=stream(Array(25).fill(frame).flat(),90000,91800);
+  const at=90000+Math.round(25*1024*90000/44100);
+  const two=stream(Array(20).fill(frame).flat(),at,at+1800);
+  const join=second=>new Uint8Array([...one,...second]);
+  assert.throws(()=>extractLiveAudio(join(two)));
+  assert.equal(extractLiveAudio(join(two),one.length).duration,45*1024/44100);
+  assert.throws(()=>extractLiveAudio(join(two),one.length-1));
+  assert.throws(()=>extractLiveAudio(join(stream(frame,at+36000)),one.length));
+  assert.throws(()=>extractLiveAudio(join(stream(frame,null)),one.length));
+  assert.throws(()=>extractLiveAudio(join(one),one.length));
+});

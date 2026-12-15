@@ -1,7 +1,9 @@
 /* Generated from worker/live-audio.mjs */
-window.CouncilExtractAudio = (function extractLiveAudio(input) {
+window.CouncilExtractAudio = (function extractLiveAudio(input, splitAt=0) {
   const check = ok => { if (!ok) throw new Error('Invalid live audio segment'); };
   check(input instanceof Uint8Array && input.length > 0 && input.length <= 8 * 1024 * 1024 && input.length % 188 === 0);
+  check(Number.isInteger(splitAt) && splitAt>=0 && splitAt<input.length && splitAt%188===0);
+  let boundary, secondPTS, needSecond=false, verified=false;
   const data = new Uint8Array(Math.min(input.length, 1024 * 1024));
   let pid, counter, remaining = 0, used = 0, videoPTS, audioPTS;
   function pts(packet) {
@@ -14,6 +16,15 @@ window.CouncilExtractAudio = (function extractLiveAudio(input) {
   // Select the MPEG audio PES stream by stream_id. Validate its continuity and
   // declared lengths before stitching together ADTS frames crossing packets.
   for (let i = 0; i < input.length; i += 188) {
+    if (splitAt && i===splitAt) {
+      // Some muxers start their continuity counter over with every complete
+      // HLS segment. Only accept that at an exact PES and AAC frame boundary,
+      // and independently verify the audio PTS against the decoded sample count.
+      check(remaining<=0 && used>0 && audioPTS!=null);
+      boundary=used;
+      needSecond=true;
+      counter=undefined;
+    }
     const flags = input[i + 1], control = input[i + 3], id = ((flags & 31) << 8) | input[i + 2];
     check(input[i] === 0x47 && !(flags & 128) && (control & 48));
     if (!(control & 16) || (!(flags & 64) && id !== pid)) continue;
@@ -29,13 +40,18 @@ window.CouncilExtractAudio = (function extractLiveAudio(input) {
       }
       check(remaining <= 0 && (pid === undefined || pid === id) && (payload[6] & 192) === 128);
       if (pid === undefined) audioPTS = pts(payload);
+      if (needSecond) {
+        secondPTS=pts(payload);
+        check(secondPTS!=null);
+        needSecond=false;
+      }
       pid = id;
       const length = payload[4] * 256 + payload[5], header = 9 + payload[8];
       check(header <= payload.length && (!length || length + 6 > header));
       remaining = length ? length + 6 - header : -1;
       payload = payload.subarray(header);
     }
-    check(!(control & 192) && (counter === undefined || (control & 15) === ((counter + 1) & 15)));
+    check(!needSecond && !(control & 192) && (counter === undefined || (control & 15) === ((counter + 1) & 15)));
     counter = control & 15;
     if (remaining !== -1) {
       check(payload.length <= remaining);
@@ -63,6 +79,12 @@ window.CouncilExtractAudio = (function extractLiveAudio(input) {
       config = (2 << 11) | (freq << 7) | (count << 3);
     }
     check(sampleRate === rates[freq] && channels === count);
+    if (i===boundary) {
+      const delta=secondPTS-audioPTS;
+      const elapsed=(delta-Math.round(delta/2**33)*2**33)/90000;
+      check(elapsed>0 && Math.abs(elapsed-sizes.length*1024/sampleRate)<.09);
+      verified=true;
+    }
     sizes.push(length - header);
     check(sizes.length * 1024 <= sampleRate * 12);
     data.copyWithin(bytes, i + header, i + length);
@@ -70,6 +92,7 @@ window.CouncilExtractAudio = (function extractLiveAudio(input) {
     i += length;
   }
 
+  check(!splitAt || verified);
   const ticks = sizes.length * 1024, duration = ticks / sampleRate;
   const delta = audioPTS == null || videoPTS == null ? 0 : audioPTS - videoPTS;
   const seconds = (delta - Math.round(delta / 2 ** 33) * 2 ** 33) / 90000;

@@ -110,8 +110,18 @@ class Inference(unittest.TestCase):
         options = model.transcribe.call_args.kwargs
         self.assertEqual(options['language'], 'ko')
         self.assertNotIn('initial_prompt', options)
+        self.assertGreaterEqual(options['max_new_tokens'], 80)
         self.assertTrue(options['vad_filter'])
         self.assertIn(options['beam_size'], (1, 2))
+
+    def test_incomplete_syllable_is_flagged_and_preserved_in_raw_only(self):
+        model = Mock()
+        model.transcribe.return_value = ([NS(text='예탁 원금을 합치\ufffd', start=0, end=1)], None)
+        with patch.dict(sys.modules, {'numpy': NS(max=max, abs=lambda x: list(map(abs, x)))}):
+            row = svc.transcribe(model, [0.1] * 16000)[0]
+        self.assertEqual(row['text'], '예탁 원금을 합치')
+        self.assertIn('low_confidence', row['flags'])
+        self.assertTrue(row['rawText'].endswith('\ufffd'))
 
     def test_bounded_resampling(self):
         stream = NS(type='audio', codec_context=NS(name='aac', channels=2, sample_rate=44100))
