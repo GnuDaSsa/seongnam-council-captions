@@ -233,3 +233,19 @@
   #live-panel .video-placeholder { padding: .75rem; }
   #live-panel .live-captions > p { grid-template-columns: 3.65rem minmax(0, 1fr); }
 }
+
+@media (min-width: 901px) {
+  #live-panel .live-layout { row-gap: 0; }
+  #live-panel .video-column { display: contents; }
+  #live-panel .live-viewer-heading { grid-area: 1 / 1 / 2 / -1; }
+  #live-panel .video-frame { grid-area: 2 / 1; width: 100%; }
+  #live-panel .caption-panel {
+    grid-area: 2 / 2;
+    align-self: stretch;
+    contain: size;
+    overflow-y: auto;
+  }
+  #live-panel .live-captions { flex: 1 1 0; min-height: 6rem; max-height: none; }
+  #live-panel .video-actions { grid-area: 3 / 1 / 4 / -1; }
+  #live-panel .live-note { grid-area: 4 / 1 / 5 / -1; }
+}
