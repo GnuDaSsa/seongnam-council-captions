@@ -128,3 +128,20 @@ assert.deepEqual(parseOfficialSchedule(weekend, '2026-12-06').meetings, []);
 assert.throws(() => parseOfficialSchedule(weekend, '2026-12-07'), /official_source_invalid/);
 assert.throws(() => parseOfficialSchedule(weekend.replace('생방송 일정이 없습니다.', '일정을 불러오지 못했습니다.'), '2026-12-06'), /official_source_invalid/);
 console.log('December schedule, player identity and empty day tests passed');
+
+async function budgetMeeting(code='D0007',trans='Y',player='',overlap=false) {
+  const committee='예산결산특별위원회';
+  const day='2026-12-15';
+  const calendar=decemberSchedule.split('</div>').slice(0,2).join('</div>')+'</div>';
+  const fetcher=async url=>{
+    if(url.includes('live_schedule.jsp')) return new Response(calendar.replaceAll('20261207','20261215').replaceAll(decemberDate,day).replaceAll(decemberCommittees[0],committee)+(overlap ? calendar.slice(calendar.indexOf('<div class="schedul_infor')).replaceAll(decemberDate,day).replaceAll(decemberCommittees[0],'행정교육위원회') : ''));
+    if(url.includes('get_schedule_info_json.jsp')) return Response.json({live_no:2895,live_day:'20261215',sub_bunru_name:committee,main_bunru_no:'G0000',sub_bunru_no:code,trans_yn:trans,start_time:'0930',end_time:'2359',contents:'□ 제2차 예산결산특별위원회 운영'});
+    return player && url.includes('flashPlayer') ? new Response(player) : new Response('',{status:503});
+  };
+  return (await loadOfficialSchedule(day,fetcher,[{id:'2895'}],new Date('2026-12-15T01:40Z'))).meetings[0].playlist;
+}
+assert.equal(await budgetMeeting(),'https://cast.sncouncil.go.kr:4443/live/ch1.sdp/playlist.m3u8');
+assert.equal(await budgetMeeting('D0003'),null);
+assert.equal(await budgetMeeting('D0007','N'),null);
+assert.equal(await budgetMeeting('D0007','Y','<div class="confer_view_right">□ 제3차 예산결산특별위원회 운영</div>'),null);
+assert.equal(await budgetMeeting('D0007','Y','',true),null);

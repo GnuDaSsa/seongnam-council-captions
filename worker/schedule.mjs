@@ -5,6 +5,8 @@ const OFFICIAL_PLAYLIST=/^https:\/\/cast\.sncouncil\.go\.kr:4443\/live\/[A-Za-z0
 // The official players for 2856–2859 and 2877–2880 use the same standing committee channels.
 const COMMITTEE_CHANNELS=new Map([
   ['D0003',['행정교육위원회',1]], ['D0004',['경제환경위원회',2]],
+  // Budget committee meetings 2894 and 2895 both used ch1.
+  ['D0007',['예산결산특별위원회',1]],
   ['D0005',['문화복지체육위원회',3]], ['D0006',['도시건설위원회',4]],
 ]);
 const clean=s=>s.replace(/<br\s*\/?\s*>/gi,'\n').replace(/<[^>]*>/g,'').replace(/&nbsp;|&#160;/gi,' ').replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(Number(n))).replace(/&amp;/gi,'&').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>').replace(/\r/g,'').split('\n').map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean).join('\n');
@@ -137,7 +139,9 @@ export async function loadOfficialSchedule(date,fetcher=fetch,roster=[],now=new 
       return rows.length===1?rows[0]:null;
     }
     await Promise.all(result.meetings.map(async meeting=>{
-      const prior=previous(meeting);
+      const sharedRoom=meeting.committee==='예산결산특별위원회' && result.meetings.some(other=>
+        other.committee==='행정교육위원회' && other.scheduledAt<meeting.endsAt && meeting.scheduledAt<other.endsAt);
+      const prior=sharedRoom ? null : previous(meeting);
       const matches=choices(meeting);
       if(matches.length!==1) {
         if(matches.length===0 && prior && transient.has(Number(prior.id))) Object.assign(meeting,{id:String(prior.id),officialPage:prior.officialPage,provider:'hls',source:prior.officialPage,playlist:prior.playlist});
@@ -147,7 +151,7 @@ export async function loadOfficialSchedule(date,fetcher=fetch,roster=[],now=new 
       meeting.id=String(metadata.live_no);
       meeting.officialPage=`${ORIGIN}/live/flashPlayer.jsp?live_no=${meeting.id}`;
       if(meeting.allExternal || metadata.trans_yn==='N') return;
-      const fallback=committeePlaylist(metadata,meeting);
+      const fallback=sharedRoom ? null : committeePlaylist(metadata,meeting);
       let playlist=fallback;
       try {
         const html=await read(fetcher,meeting.officialPage);
