@@ -935,6 +935,28 @@ async function run() {
     assert.equal(context.exported.speechRows[3].speaker,'직접 입력');
     assert.equal(context.exported.members.join(','),legacy.members.join(','));
     assert.equal(context.exported.agenda.join(','),legacy.agenda.join(','));
+    const savedSplit={...afterCut,id:'2886',scheduledAt:'2020-01-06T00:00:00Z',members:['남가람','민나래']};
+    const splitKey=JSON.stringify([Date.parse(savedSplit.scheduledAt),savedSplit.title]);
+    const label={role:'질의자',name:'',method:'질의 표현 일치',confidence:'low'};
+    const questions=[[0,5,'사업 평가를 하는 이유가 무엇일까요?'],[5,20,'어떤 절차가 필요하죠? 왜 별도로 하는 거죠? 사업자 선정에 필요한 조치죠.'],
+      [20,35,'선정 기준에 동의하시죠? 과장님도 말씀해 주십시오. 이 사업의 대상은 누구입니까?'],
+      [35,46,'저희가 사업 공모를 준비하고 있습니다.'],[46,51,'사업 평가를 하는 이유가 무엇일까요?']].map(
+      ([start,end,text],i)=>({...cachedRows[0],id:'split-'+i,start,end,observedAt:stamp(start),text,rawText:text,
+        speaker:i===2 ? label : undefined}));
+    const observed=[2,6,11,17,23,30,46.15,51.35].map(t=>({capturedAt:stamp(t),matchedMembers:[2,6,23].includes(t)?[]:['남가람'],
+      roles:['과장'],split:true,usable:false}));
+    saved.set('council-personal-minutes:'+splitKey+':split-4:meta',JSON.stringify({speaker:'수동 확인'}));
+    saved.set('council-personal-live:'+splitKey,JSON.stringify({cues:questions,gaps:[],nameplates:observed,origin:Date.parse(stamp(0)),nextId:5}));
+    scheduleData={...scheduleData,meetings:[...scheduleData.meetings,savedSplit]};
+    await refresh();
+    chooseCommittee(savedSplit.id);
+    const restoredSplit=el('live-captions').children.map(row=>row.children[1].children[0].textContent);
+    for (const name of restoredSplit.slice(0,3)) assert.match(name,/남가람 의원 · 추정/,'restore a saved question once repeated split evidence is available');
+    assert.doesNotMatch(restoredSplit[3],/남가람/,'no backfill on answers');
+    assert.equal(restoredSplit[4],'수동 확인 · 확인');
+    el('live-save').onclick();
+    assert.equal(context.exported.speechRows.slice(0,3).map(r=>r.speaker).join('/'),'남가람 의원/남가람 의원/남가람 의원');
+    assert.equal(context.exported.speechRows[4].speaker,'수동 확인');
   }
   {
     const review={...official,id:'2998',title:'소관 안건 설명 위원회',

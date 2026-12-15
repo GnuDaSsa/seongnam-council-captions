@@ -349,6 +349,23 @@
       if (!await read([307/1080,543/608,145/1080,45/608,0,145],false)) return current();
     }
     if (boxes.length && complete()) return current();
+    if (divided) {
+      // A cup or a paper edge immediately to the left of an angled sign can
+      // form one connected component with its letters. Keep the right edge
+      // and use glyph height to re-estimate a three-syllable reading area.
+      // The original, wider reading stays in the set for conflict checks.
+      const angled=pending.filter(([x,y,w,h,a])=>x+w<=.5 && y>=.70 && y+h<=.98 &&
+        a>=1 && a<=12 && w>=h*1.6 && w<=h*3.2);
+      for (const box of angled) {
+        sign=boxes.indexOf(box);
+        const [x,y,w,h]=box, width=h*1.55;
+        if (!await read([x+w-width,y-h*.06,width+.003,h*1.12,8,185])) return current();
+      }
+      // A short, widely spaced two-letter office title may not form a box.
+      if (angled.length && !boxes.some(([x])=>x>=.5) &&
+          !await read([.79,.883,.156,.1,0,180],false)) return current();
+      if (angled.length && complete()) return current();
+    }
     // Near the lower frame edge try a wider stroke mask. At ordinary desks,
     // isolate glare first, then allow for faint strokes and perspective.
     for (const round of [0,1,2]) {

@@ -333,3 +333,36 @@ test('recognize a narrow cyan divider at 65% only within a blue-framed two-pane 
       assert.equal(splitBorder(frame(opt),width,height),false);
   }
 });
+
+test('re-reads the letter area of a slanted split desk when a bright object touches its left edge',async()=>{
+  const {readPlates}=require('../dist/live-nameplate-ocr.js');
+  const contact=[.222,.86,.186,.084,3,150],office=[.806,.89,.14,.069,-2,150];
+  for(const boxes of [[contact,office],[contact],[office,contact]]) {
+    const seen=[];
+    const result=await readPlates(meeting,boxes,true,capturedAt,async region=>{
+      const [x,y,w,h,a,t]=region;
+      seen.push(region);
+      if (x>.75 && x<.83 && y>.87 && w>.13) return reading('과 장',89);
+      if (x<.25 && y>.83 && w>.16) return reading('흐 김선입',66);
+      if (x>.27 && x<.29 && y>.84 && w>.12 && w<.14 && h>.08 && a>5 && t>=170) return reading('김 선 임',84);
+      return reading('',0);
+    });
+    assert.deepEqual(result.matchedMembers,['김선임']);
+    assert.deepEqual(result.roles,['과장']);
+    assert.equal(result.usable,false);
+    assert.ok(seen.length<=7);
+  }
+});
+test('a second desk, an ambiguous crop or a staff name cannot force a split speaker',async()=>{
+  const {readPlates}=require('../dist/live-nameplate-ocr.js');
+  const boxes=[[.239,.865,.169,.084,5,150],[.806,.89,.14,.069,-2,150]];
+  const read=(m,side)=>readPlates(m,boxes,true,capturedAt,async ([x,y,w,h,a,t])=>{
+    if(x>.75) return reading(side);
+    return x>.27 && x<.30 && w>.12 && w<.14 && t===185 ? reading('김선임') : reading('',0);
+  });
+  const clash=await read(meeting,'정연화');
+  assert.deepEqual([...clash.matchedMembers].sort(),['김선임','정연화'].sort());
+  assert.ok(!clash.usable);
+  const staff=await read({...meeting,staffRoster:[{name:'김선임',role:'과장'}]},'과장');
+  assert.deepEqual(staff.matchedMembers,[]);
+});

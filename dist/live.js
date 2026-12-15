@@ -771,8 +771,16 @@
           if (cue.capture !== 'player' || provisional(cue) || cue.speakerConfirmed || cue.speaker?.confirmed ||
               cue.source==='minutes_aligned') return cue;
           const candidate = Object.hasOwn(candidates,cue.id) ? candidates[cue.id] : undefined;
+          if (window.CouncilLiveMinutes?.personalSpeaker?.(personalKey,cue)) return cue;
+          // Older tabs can have the paired plates but no speaker or just
+          // "질의자". Recompute each supported question, never carry to replies.
+          if (candidate?.basis==='split-plate-question' && meeting.members?.includes(candidate.name) &&
+              (!hasSpeaker(cue) || (!cue.speaker.name && cue.speaker.role==='질의자') ||
+               (cue.speaker.name===candidate.name && fromSplitNameplate(cue.speaker)))) {
+            return {...cue,speaker:candidate};
+          }
           const other=differentPlate(cue,candidate);
-          if (other && !window.CouncilLiveMinutes?.personalSpeaker?.(personalKey,cue)) {
+          if (other) {
             return {...cue,speaker:candidate?.name===other || candidate?.roleOnly ? candidate : undefined};
           }
           const speaker = fromSplitNameplate(candidate) ? candidate : undefined;
