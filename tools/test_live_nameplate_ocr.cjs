@@ -258,6 +258,17 @@ test('a camera cut interrupts slow OCR immediately and drops the in-flight old n
   assert.equal(rows.length,2);
   assert.deepEqual([...rows[1].matchedMembers],['안극수']);
   assert.ok(tick<500,'sample the new camera before the usual OCR delay');
+  window.document.hidden=true;
+  let decoded=11;
+  video.getVideoPlaybackQuality=()=>({totalVideoFrames:decoded,droppedVideoFrames:1});
+  for(let i=0;i<60 && tick<12000 && rows.length===2;i++){
+    decoded++;
+    await runNext();
+  }
+  assert.equal(rows.length,3,'ongoing video decoding can supply fresh frames in a background tab');
+  const count=calls,deadline=tick+6000;
+  while(tick<deadline) await runNext();
+  assert.equal(calls,count,'a frozen picture is not a second independent reading');
   stop(); await flush();
   assert.equal(stopped,1);
   assert.equal(timers.size,0);
@@ -460,4 +471,17 @@ test('a framed title can be retried without making the only readable seat the so
     assert.deepEqual(row.roles.slice().sort(),recover?['과장','국장'].sort():[]);
     assert.ok(calls<=13);
   }
+});
+
+test('a reduced three-glyph desk in the framed close-up uses the panel scale, never a distant audience crop',()=>{
+  const {detectPlates}=require('../dist/live-nameplate-ocr.js');
+  const width=1080,height=608, pixels=new Uint8ClampedArray(width*height*4);
+  for (const x of [722,745,768]) for(let i=0;i<15;i++) for(let j=0;j<20;j++) {
+    if (i>=4 && j>=4 && (j<12 || j>=16)) continue;
+    const start=((430+j)*width+x+i)*4;
+    pixels.fill(240,start,start+3);
+  }
+  assert.equal(detectPlates(pixels,width,height).length,0);
+  assert.equal(detectPlates(pixels,width,height,'left').length,0);
+  assert.equal(detectPlates(pixels,width,height,'right').length,1);
 });

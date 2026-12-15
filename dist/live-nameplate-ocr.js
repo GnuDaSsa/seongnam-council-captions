@@ -194,7 +194,7 @@
 
   // Find light lettering surrounded by a dark desk sign. Only the lower part
   // of an official council frame is considered. The result is a crop, not an identity.
-  function detectPlates(pixels,width,height) {
+  function detectPlates(pixels,width,height,layout='') {
     if (width<320 || height<180 || pixels?.length!==width*height*4) return [];
     const step=Math.max(2,Math.round(height/210));
     const top=Math.floor(height*.59), cols=Math.floor(width/step), rows=Math.floor((height-top)/step);
@@ -264,8 +264,12 @@
           }
       }
       const w=right-left+1,h=end-start+1,fill=q.length/(w*h);
-      if(w<unit*.115 || w>unit*.61 || h<unit*.025 || h>unit*.124 || w/h<1.9 || w/h>9 ||
-         fill<.07 || fill>.62 || q.length<22) continue;
+      // The close pane in a framed broadcast is about 2/3 of a normal
+      // split view. Do not lower the size threshold on the audience side.
+      const reduced=(layout==='right' ? left/cols>.654 : layout==='left' && right/cols<.346) &&
+        (top+start*step)/height>.63 && (top+end*step)/height<.82;
+      if(w<unit*(reduced ? .078 : .115) || w>unit*.61 || h<unit*(reduced ? .019 : .025) || h>unit*.124 ||
+         w/h<(reduced?1.55:1.9) || w/h>9 || fill<.07 || fill>.62 || q.length<(reduced?13:22)) continue;
       const cx=Math.round((left+right)/2), cy=Math.round((start+end)/2);
       const backingRatio=backing(cx,cy,Math.ceil(w/2),Math.ceil(h/2));
       if(backingRatio<.53) continue;
@@ -358,6 +362,12 @@
                 !await read([...nameArea,110,.81])) return current();
           }
         }
+      }
+      if (framed && w<.085 && y>.63 && h>.022 && ((layout==='right' && x>.654) || (layout==='left' && x+w<.346)) &&
+          !observation(meeting,readings.slice(offset),true,capturedAt).matchedMembers.length) {
+        // A small number of pixels carry the final consonants. Keep more
+        // of the strokes and discard the bright area around the frame.
+        if (!await read([x+w*.02,y+h*.02,w*.96,h*.96,a,110])) return current();
       }
       const seen=observation(meeting,readings.slice(offset).filter(r=>r.confidence>=68),divided,capturedAt);
       if (!seen.matchedMembers.length && !seen.roles.length) pending.push(box);
@@ -541,7 +551,15 @@
     const probe=root.document.createElement('canvas');
     probe.width=PROBE_WIDTH; probe.height=PROBE_HEIGHT;
     const preview=probe.getContext('2d',{willReadFrequently:true});
-    let probeTimer, previousFrame, previousTime, scene=0, reading=false;
+    let probeTimer, previousFrame, previousTime, lastDecoded, scene=0, reading=false;
+    const available=()=>!root.document.hidden || typeof video.getVideoPlaybackQuality==='function';
+    function decodedCount() {
+      try {
+        const q=video.getVideoPlaybackQuality?.();
+        const n=q?.totalVideoFrames-(q?.droppedVideoFrames||0);
+        return Number.isFinite(n) && n>=0 ? n : undefined;
+      } catch { return undefined; }
+    }
     function next(delay=SAMPLE_INTERVAL) {
       if (stopped || !worker || reading) return;
       root.clearTimeout(timer);
@@ -551,7 +569,7 @@
       if (stopped) return;
       try {
         const mediaTime=video.currentTime;
-        if (root.document.hidden || video.paused || video.ended || video.seeking || video.readyState<2 ||
+        if (!available() || video.paused || video.ended || video.seeking || video.readyState<2 ||
             !video.videoWidth || !video.videoHeight) {
           previousFrame=previousTime=undefined;
         } else if (mediaTime!==previousTime) {
@@ -575,8 +593,13 @@
     }
     async function sample() {
       if (stopped) return;
-      if (root.document.hidden || video.paused || video.ended || video.seeking || video.readyState<2 ||
+      if (!available() || video.paused || video.ended || video.seeking || video.readyState<2 ||
           !video.videoWidth || !video.videoHeight || video.currentTime===lastVideoTime) return next();
+      // Audio can keep advancing while the browser stops decoding video.
+      // Only a new picture can independently support a speaker.
+      const count=decodedCount(), previous=lastDecoded;
+      lastDecoded=count;
+      if (root.document.hidden && !(count>previous)) return next();
       const epoch=scene, frameTime=video.currentTime;
       const startedAt=Date.now();
       reading=true;
@@ -587,14 +610,14 @@
         const capturedAt=new Date(startedAt).toISOString();
         context.drawImage(video,0,0,canvas.width,canvas.height);
         const layout=splitLayout(context,canvas.width,canvas.height),divided=!!layout;
-        const boxes=detectPlates(context.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height);
+        const boxes=detectPlates(context.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,layout);
         const result=await readPlates(meeting,boxes,divided,capturedAt,async region=>{
-          if (stopped || scene!==epoch || video.seeking || root.document.hidden) return null;
+          if (stopped || scene!==epoch || video.seeking || !available()) return null;
           cropFrame(canvas,region,crop,prepared);
           const {data}=await worker.recognize(crop);
           return {text:data?.text,confidence:data?.confidence};
         },layout);
-        if (!stopped && scene===epoch && !video.seeking && !root.document.hidden && video.currentTime>=frameTime) {
+        if (!stopped && scene===epoch && !video.seeking && available() && video.currentTime>=frameTime) {
           // OCR completes asynchronously, so expose the video time of the sampled frame.
           onObservation({...result,mediaTime:frameTime});
           report(result.matchedMembers.length || result.roles.length

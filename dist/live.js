@@ -774,6 +774,19 @@
           }
         }
       }
+      // The frame monitor can report a cut one probe (250 ms) after
+      // speech starts. Keep the boundary, never pass the old name or plate.
+      let openingAtCut;
+      if (previousCut && !priorFloor.size) {
+        const first=localCues.findLast(c=>Date.parse(c.observedAt)<since);
+        const at=Date.parse(first?.observedAt);
+        if (first?.capture==='player' && at>=since-250 && at+(first.end-first.start)*1000>since &&
+            !confirmed(first) && !rejected(first) && !provisional(first) &&
+            !personalRecord.nameplates.some(p=>Date.parse(p.capturedAt)>=at && Date.parse(p.capturedAt)<since)) {
+          openingAtCut=first;
+          priorFloor.add(first);
+        }
+      }
       const relevant=previousCut ? personalRecord.nameplates.filter(row=>Date.parse(row.capturedAt)>=floorStart) : personalRecord.nameplates;
       const observations = fillMissing || (!restoreNameplates && capture === 'tab') ? [] : relevant.map(row=>{
         const usable = usableNameplate(row);
@@ -853,6 +866,7 @@
         localCues = localCues.map(cue=>{
           if (confirmed(cue) || (!editable(cue) && !priorFloor.has(cue))) return cue;
           const speaker=!provisional(cue) && Object.hasOwn(candidates,cue.id) ? candidates[cue.id] : undefined;
+          if (cue===openingAtCut && speaker?.basis!=='continuous-plate-opinion') return cue;
           if (!editable(cue) && !['chair-floor-call','called-plate-question','continuous-plate-opinion'].includes(speaker?.basis) &&
               cue.speaker?.basis!=='called-plate-question') return cue;
           return JSON.stringify(speaker)===JSON.stringify(cue.speaker) ? cue : {...cue,speaker};
@@ -987,7 +1001,8 @@
       showPlateState(unavailable);
     };
     const current = () => nameplateLease === lease && lease.chosen === selection && lease.session === generation &&
-      mode === 'player' && personal && liveVisible && !document.hidden && !video.paused && !video.ended &&
+      mode === 'player' && personal && liveVisible && (!document.hidden || typeof video.getVideoPlaybackQuality==='function') &&
+      !video.paused && !video.ended &&
       !video.seeking && video.readyState >= 2 && isOfficialNameplateVideo();
     const roleLabel = value => typeof value === 'string' && /^[가-힣 A-Za-z·]{1,32}$/.test(value);
     try {
@@ -1253,7 +1268,12 @@
     }
   });
   video.muted=true;
-  document.addEventListener?.('visibilitychange',()=>{ if (document.hidden) stopNameplates(); else startNameplates(); });
+  document.addEventListener?.('visibilitychange',()=>{
+    // Only an existing official-player session may continue in the
+    // background. Without a frame counter we cannot exclude a stale image.
+    if (!document.hidden) startNameplates();
+    else if (typeof video.getVideoPlaybackQuality!=='function') stopNameplates();
+  });
   window.addEventListener?.('pagehide',stopNameplates);
   window.addEventListener?.('pageshow',startNameplates);
   document.addEventListener?.('council:tabchange', event => {

@@ -670,6 +670,14 @@ async function run() {
   player.handlers.playing();
   assert.equal(ocrSessions.length,1);
   const firstOcr = ocrSessions[0], when = Date.now();
+  player.getVideoPlaybackQuality=()=>({totalVideoFrames:16,droppedVideoFrames:0});
+  context.document.hidden=true;
+  documentEvents.get('visibilitychange')();
+  assert.equal(firstOcr.stops,0,'an active official player can keep reading when its tab is hidden');
+  context.document.hidden=false;
+  documentEvents.get('visibilitychange')();
+  assert.equal(ocrSessions.length,1,'focus changes must not create a second OCR worker');
+  delete player.getVideoPlaybackQuality;
   const at = offset=>new Date(when+offset).toISOString();
   const observation = (offset,names,roles=[],split=false)=>({capturedAt:at(offset),matchedMembers:names,roles,split,usable:true});
   nameCalls.length = 0;
@@ -1060,6 +1068,26 @@ async function run() {
     assert.equal(context.exported.speechRows[2].speaker,'남가람 의원');
     assert.doesNotMatch(context.exported.speechRows[3].speaker,/남가람/);
     assert.match(context.exported.segments[1].text,/남가란/,'the original caption remains available');
+    // The camera monitor samples every 250 ms. The first audio cue may
+    // already have started at the first frame of the new view.
+    const engine=context.window.CouncilLiveSpeaker;
+    let inputs;
+    context.window.CouncilLiveSpeaker={...engine,attribute(...args){
+      inputs=args[1].map(row=>row.text);
+      return engine.attribute(...args);
+    }};
+    observation(26,{sceneCut:true,split:false});
+    utter('early',25.96,31,'이번 사업의 예산입니다.');
+    observation(26.15,{matchedMembers:['민나래'],roles:['과장']});
+    utter('next',31,34,'어떻게 구분하시나요?');
+    assert.equal(inputs[0],'이번 사업의 예산입니다.','a cut detected 40 ms late must retain the opening words for review');
+    assert.ok(!inputs.includes('의원은 그냥 국장님께 한 가지 부탁드리겠습니다.'));
+    assert.doesNotMatch(labels()[4],/남가람/);
+    observation(36,{sceneCut:true,split:false});
+    utter('late',35.6,40,'화면 전환을 포함한 발언입니다.');
+    utter('fresh',40,43,'새로운 발언입니다.');
+    assert.equal(inputs[0],'새로운 발언입니다.','an earlier speaker outside the camera sampling interval is not passed on');
+    context.window.CouncilLiveSpeaker=engine;
   }
   console.log('PASS: player and tab speaker attribution, roster refresh, shared archive, name cleanup, verified OCR, raw evidence, manual minutes edits and exports');
 }
