@@ -30,6 +30,10 @@ async function collect(dir) {
     }
   }
 }
+// Both the viewer and a hosted speech worker use identical TS demuxing.
+const liveAudio=(await readFile(join(root,'worker/live-audio.mjs'),'utf8')).replace(/^export /gm,'');
+await writeFile(join(dist,'live-audio.js'),'/* Generated from worker/live-audio.mjs */\nwindow.CouncilExtractAudio = ('+
+  liveAudio.replace(/^\/\/[^\n]*\n/,'').trim()+');\n');
 await collect(dist);
 // Give browsers a new URL when a script or stylesheet changes between releases.
 const entry = assets['/index.html'];
@@ -52,6 +56,7 @@ const catalog = JSON.parse(await readFile(join(dist, 'data/live-meetings.json'),
 const archiveCatalog = JSON.parse(await readFile(join(dist, 'data/archive-seed-meetings.json'), 'utf8'));
 const publicKey = (await readFile(join(root, 'worker/publisher.pub'), 'utf8')).trim();
 if (!/^[A-Za-z0-9_-]{43}$/.test(publicKey)) throw Error('Invalid Ed25519 public key');
+const syncRoute = (await readFile(join(root,'worker/live-sync.mjs'),'utf8')).replace(/^export /gm,'');
 const worker = await readFile(join(root, 'worker/captions.mjs'), 'utf8');
 const reportSource = await readFile(join(root,'worker/reports.mjs'),'utf8');
 const scheduleSource = await readFile(join(root,'worker/schedule.mjs'),'utf8');
@@ -81,8 +86,9 @@ await writeFile(join(dist, 'server/index.js'), worker + '\nconst reportHandler =
   'const vodIndex = new Map('+JSON.stringify(vodIndex)+'.map(row => [row.id,row]));\n' +
   'const vodRosters='+JSON.stringify(vodRosters)+';\n' +
   'const registeredVodStaff='+JSON.stringify(registeredStaff)+';\n' +
+  'const liveSync=(()=>{\n'+liveAudio+'\n'+syncRoute+'\nreturn createLiveSync({extractLiveAudio});})();\n'+
   'const siteConfig='+siteConfig+';\n' +
   'const decodeAsset=path=>Object.hasOwn(siteConfig.assets,path) ? Uint8Array.from(atob(siteConfig.assets[path].body),c=>c.charCodeAt(0)) : null;\n' +
   'const vodArchiveMirror=createVodArchiveMirror({readSeed:async()=>JSON.parse(new TextDecoder().decode(decodeAsset(' + JSON.stringify(seedPath) + '))),readLocalFile:async name=>decodeAsset(' + JSON.stringify(filesPath) + '+name)});\n' +
-  'export default createSite({...siteConfig, dailyCatalog, reportHandler, vodArchiveMirror, attributeSpeakers:speakerModel.attribute, validateAcousticProof:speakerModel.acousticProof, validatePodiumProof:speakerModel.podiumProof, resolveArchiveVideo:req => resolveVod(req,fetch,vodIndex,siteConfig.meetings,vodRosters,registeredVodStaff,row=>directoryForVod(row,memberSnapshot)), resolveArchiveTranscript:req => resolveVodTranscript(req,fetch)});\n');
+  'export default createSite({...siteConfig, dailyCatalog, liveSync, reportHandler, vodArchiveMirror, attributeSpeakers:speakerModel.attribute, validateAcousticProof:speakerModel.acousticProof, validatePodiumProof:speakerModel.podiumProof, resolveArchiveVideo:req => resolveVod(req,fetch,vodIndex,siteConfig.meetings,vodRosters,registeredVodStaff,row=>directoryForVod(row,memberSnapshot)), resolveArchiveTranscript:req => resolveVodTranscript(req,fetch)});\n');
 console.log('Packaged', Object.keys(assets).length, 'assets and', catalog.meetings.length, 'meetings');

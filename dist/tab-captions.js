@@ -19,6 +19,7 @@
     clearTimeout(s.loadTimer);
     clearTimeout(s.refinerTimer);
     s.removeMediaEvents?.();
+    s.disconnectFeed?.();
     s.worker?.terminate();
     s.refiner?.terminate();
     s.reader?.cancel().catch(() => {});
@@ -27,20 +28,23 @@
     s.silent?.disconnect();
     if (s.context) s.context.close().catch(() => {});
     if (!s.playerMode || s.personalLive) s.stream?.getTracks().forEach(t => t.stop());
-    if (s.video && s.video.srcObject === s.stream) { s.video.pause(); s.video.srcObject = null; }
+    if (s.video && s.stream && s.video.srcObject === s.stream) { s.video.pause(); s.video.srcObject = null; }
     try { s.reportUnfinished?.(); }
     finally { s.onEnd?.(reason); }
   }
-  async function start({video, onCue = () => {}, onCorrection = () => {}, onStatus = () => {}, onEnd = () => {}, onGap = () => {}, playerMode = false, mediaTimeline = false, getMediaPass, quality, hints=''}) {
+  async function start({video, onCue = () => {}, onCorrection = () => {}, onStatus = () => {}, onEnd = () => {}, onGap = () => {}, playerMode = false, mediaTimeline = false, getMediaPass, quality, hints='', aheadFeed}) {
     if (session) stop();
     if (!playerMode && !navigator.mediaDevices?.getDisplayMedia) throw new Error('이 브라우저에서는 화면 공유를 사용할 수 없습니다.');
     const personalLive=quality==='shared-grade' && !mediaTimeline;
+    const buffered=playerMode && personalLive && typeof aheadFeed==='function';
     const assetMode=hybridAssets(playerMode,mediaTimeline);
     let hybrid=!!assetMode;
     const s = {video, onEnd, playerMode, personalLive, stopped:false, busy:false, ready:false, pending:[]};
     session = s;
     try {
-      if (playerMode) {
+      if (buffered) {
+        // Already demuxed HLS audio uses its media clock, never a second capture device.
+      } else if (playerMode) {
         if (typeof video.captureStream !== 'function') throw new Error('이 브라우저는 영상 오디오 캡처를 지원하지 않습니다. 탭 공유를 이용해 주세요.');
         s.stream = video.captureStream();
         if (!s.stream.getAudioTracks().length) throw new Error('영상 오디오가 아직 준비되지 않았습니다. 재생을 확인한 후 다시 시작해 주세요.');
@@ -56,7 +60,7 @@
         await video.play();
         if (s.stopped) return;
       }
-      if (personalLive && typeof window.MediaStreamTrackProcessor==='function') {
+      if (!buffered && personalLive && typeof window.MediaStreamTrackProcessor==='function') {
         const track=s.stream.getAudioTracks()[0];
         try { s.reader=new window.MediaStreamTrackProcessor({track}).readable.getReader(); }
         catch (error) {
@@ -64,7 +68,7 @@
           if (error.name!=='TypeError' && error.name!=='NotSupportedError') throw error;
         }
       }
-      if (!s.reader) {
+      if (!buffered && !s.reader) {
         s.context = new (window.AudioContext || window.webkitAudioContext)();
         s.source = s.context.createMediaStreamSource(s.stream);
         s.processor = s.context.createScriptProcessor(4096, 1, 1);
@@ -82,7 +86,7 @@
       let liveChunk=null, decodeStarted=0, decodeRatio=0, firstSpeech=true;
       let silenceStart=null, silenceEnd=null;
       let cameraChanged=false, clearPrior=false;
-      if (personalLive && playerMode) s.sceneCut=()=>{cameraChanged=true;};
+      if (personalLive && playerMode && !buffered) s.sceneCut=()=>{cameraChanged=true;};
       let epoch = 0, dispatchedEpoch = 0, mediaStart = null, waiting = false, serial = 0, active = null;
       let dispatchedMediaPass;
       const refine={ready:false,busy:false,disabled:false,pending:[],active:null};
@@ -139,7 +143,7 @@
           liveChunk=chunk; decodeStarted=Date.now(); firstSpeech=false;
         }
         active = hybrid ? {...chunk,id:`${epoch}-${++serial}`,epoch,samples:chunk.samples.slice()} : null;
-        const behind=personalLive && (decodeRatio>0.85 || Date.now()-chunk.observedAt-(chunk.end-chunk.start)*1000>5000);
+        const behind=personalLive && (decodeRatio>0.85 || (!buffered && Date.now()-chunk.observedAt-(chunk.end-chunk.start)*1000>5000));
         s.worker.postMessage({type:'audio', ...chunk,...(behind ? {catchUp:true} : {})}, [chunk.samples.buffer]);
       }
       function dispatchNext() {
@@ -371,11 +375,12 @@
           }
         }
       }
-      function receiveAudio(input,rate) {
+      function receiveAudio(input,rate,mediaEnd) {
         if (personalLive) {
-          const now=Date.now();
-          const paused=playerMode && (video.paused || video.seeking || video.ended || video.readyState<2);
-          if (paused || (lastPacketAt!==null && now-lastPacketAt>1000)) {
+          const now=buffered ? mediaEnd : Date.now();
+          const paused=!buffered && playerMode && (video.paused || video.seeking || video.ended || video.readyState<2);
+          const delta=lastPacketAt===null ? 0 : now-input.length/rate*1000-lastPacketAt;
+          if (paused || (lastPacketAt!==null && (buffered ? Math.abs(delta)>180 : now-lastPacketAt>1000))) {
             reportPartial();
             blocks=[]; length=quietSamples=meterSamples=meterEnergy=0; chunkWallStart=null;
             voiceSeen=false;
@@ -391,7 +396,7 @@
           if (mediaStart === null) mediaStart = Math.max(0, video.currentTime - input.length / rate * video.playbackRate);
         }
         // The callback receives a completed input block; anchor its first sample, then use the sample clock.
-        if (firstFrameWallTime === null) firstFrameWallTime = Date.now() - (position + input.length / rate) * 1000;
+        if (firstFrameWallTime === null) firstFrameWallTime = buffered ? 0 : Date.now() - (position + input.length / rate) * 1000;
         blocks.push(new Float32Array(input)); length += input.length;
         let containsVoice=false, cut=false, hardLimit=false;
         if (personalLive) {
@@ -490,7 +495,19 @@
           if (!s.stopped) workerFailed('영상 오디오를 읽을 수 없습니다. '+error.message);
         }
       }
-      if (s.reader) void readTrack();
+      if (buffered) {
+        // Break the HLS segment into 20 ms blocks to keep existing silence and
+        // backlog rules. Absolute media-time milliseconds travel in observedAt
+        // until the presentation queue maps them to the displayed picture.
+        s.disconnectFeed=aheadFeed((samples,start)=>{
+          if (s.stopped || !Number.isFinite(start) || !(samples instanceof Float32Array)) return;
+          for(let i=0;i<samples.length;i+=320) {
+            const part=samples.subarray(i,i+320);
+            receiveAudio(part,16000,start*1000+(i+part.length)/16);
+          }
+        });
+      }
+      else if (s.reader) void readTrack();
       else s.processor.onaudioprocess=e=>receiveAudio(e.inputBuffer.getChannelData(0),s.context.sampleRate);
       onStatus(personalLive ? 'Whisper Small 모델을 준비합니다.' : '음성 인식 모델을 준비하고 있습니다.');
       startWorker();

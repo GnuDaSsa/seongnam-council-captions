@@ -9,6 +9,27 @@
   const video = el('live-video'), frame = el('live-video-placeholder'), captions = el('live-captions');
   const includeLegacyDrafts = el('live-include-legacy-drafts');
   let hls, retry, mode = '', generation = 0, lastShared = null, localCues = [];
+  let ahead=null;
+  const syncChoice=el('live-sync-mode'), syncControl=el('live-sync-control'), syncInfo=el('live-sync-info');
+  let requestedSync=new URL(location.href).searchParams.get('sync');
+  if(!requestedSync)try{requestedSync=window.localStorage?.getItem('council-live-engine');}catch{}
+  let syncMode=['local','off'].includes(requestedSync)?requestedSync:'auto';
+  if(syncChoice) {
+    syncChoice.value=syncMode;
+    syncChoice.onchange=()=>{
+      if (!['auto','local','off'].includes(syncChoice.value) || syncChoice.value===syncMode) return;
+      syncMode=syncChoice.value;
+      try { window.localStorage?.removeItem('council-live-engine'); } catch {}
+      const url=new URL(location.href);
+      url.searchParams.set('sync',syncMode);
+      history.replaceState(null,'',url);
+      if(!liveVisible || !personal || mode==='tab' || !meeting)return;
+      stopCapture('영상 재생 방식을 변경합니다.');
+      autoAttempted=playbackUnavailable=false;playerCaptureIssue='';
+      video.pause();
+      openBroadcast();
+    };
+  }
   let personal = true, autoAttempted = false, playbackUnavailable = false, playerCaptureIssue = '';
   let personalRecord = null, personalKey = '';
   let closingGeneration = null;
@@ -72,7 +93,12 @@
     el('local-save-txt').disabled = !personalRows().length;
     el('live-storage-status').hidden = !personal || !personalRecord.storageUnavailable;
   }
-  function stopPlayer() { stopNameplates(); clearTimeout(retry); hls?.destroy(); hls = null; }
+  function stopPlayer() {
+    ahead?.stop();ahead=null;
+    if(syncControl)syncControl.hidden=true;
+    if(syncInfo)syncInfo.textContent='';
+    stopNameplates(); clearTimeout(retry); hls?.destroy(); hls = null;
+  }
   function markPlaybackUnavailable() {
     if (mode === 'player') stopCapture('영상에 다시 연결되면 개인 자막을 이어서 만듭니다.');
     autoAttempted = false;
@@ -126,14 +152,37 @@
     const currentSelection = selection;
     el('live-status').textContent = '영상 연결 중';
     video.crossOrigin = 'anonymous';
+    const play=()=>{
+      if(currentSelection===selection && liveVisible && !sharedHold && mode!=='tab')
+        video.play().catch(()=>{if(currentSelection===selection)el('live-note').textContent='플레이어의 재생 버튼을 눌러 주세요.';});
+    };
     if (window.Hls?.isSupported()) {
-      hls = new Hls({lowLatencyMode:false,liveSyncDurationCount:2});
+      if(personal && window.CouncilLiveSync && meeting.provider==='hls' &&
+          /^https:\/\/cast\.sncouncil\.go\.kr:4443\/live\/ch\d+\.sdp\/playlist\.m3u8$/.test(playlist)) {
+        if(syncControl)syncControl.hidden=false;
+        const candidate=window.CouncilLiveSync.create({video,Hls,mode:syncMode,meetingId,play,
+          info:text=>{if(syncInfo && ahead===candidate)syncInfo.textContent=text;},
+          fallback:resume=>{
+            if(ahead!==candidate || selection!==currentSelection)return;
+            ahead=null;
+            if(mode==='player')stopCapture('재생 중인 소리로 자막을 이어갑니다.');
+            autoAttempted=false;
+            if(syncInfo)syncInfo.textContent='기본 재생으로 전환';
+            if(resume)play();
+            startAutomaticPlayer();
+            if(!mode)controls();
+          }
+        });
+        ahead=candidate;
+      }
+      hls = new Hls(ahead?.options || {lowLatencyMode:false,liveSyncDurationCount:2});
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (!data.fatal || currentSelection !== selection) return;
         markPlaybackUnavailable();
         stopPlayer(); el('live-status').textContent = '영상 재연결 중';
         retry = setTimeout(() => { if (currentSelection === selection) openBroadcast(); }, 7000);
       });
+      ahead?.attach(hls);
       hls.loadSource(playlist); hls.attachMedia(video);
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) video.src = playlist;
     else {
@@ -142,7 +191,10 @@
       frame.querySelector('p').textContent = '아래 공식 중계 보기에서 재생하세요.';
       return;
     }
-    if (!sharedHold) video.play().catch(() => { el('live-note').textContent = '플레이어의 재생 버튼을 눌러 주세요.'; });
+    if (ahead?.holding) {
+      autoAttempted=true;
+      void start('player');
+    } else play();
   }
   video.addEventListener('playing', () => {
     if (!liveVisible || !meeting) return;
@@ -885,7 +937,7 @@
     return broadcastInWindow() && !!playlist && meeting.provider !== 'youtube' && !video.hidden && !video.srcObject;
   }
   function hasPlayerAudioCapture() {
-    return canCapturePlayer() && typeof video.captureStream === 'function';
+    return canCapturePlayer() && (ahead?.active || typeof video.captureStream === 'function');
   }
   function canAutoCapturePlayer() {
     return hasPlayerAudioCapture() && !playerCaptureIssue;
@@ -1097,13 +1149,14 @@
     const which = mode;
     closingGeneration = generation++;
     stopNameplates();
+    ahead?.stop();
     try { window.CouncilTabCapture?.stop(); }
     finally { closingGeneration = null; }
     finishCapture(which,message,restorePlayer);
   }
   async function start(which) {
     if (!personal || !broadcastInWindow() || !liveVisible || mode) return;
-    if (which === 'player' && (!canAutoCapturePlayer() || video.paused || video.ended || !video.readyState)) return;
+    if (which === 'player' && (!canAutoCapturePlayer() || (!ahead?.holding && (video.paused || video.ended || !video.readyState)))) return;
     const session = ++generation;
     const callbackIds = new Map();
     const sessionStarted = Date.now();
@@ -1161,9 +1214,25 @@
     }
     try {
       const recognizer = window.CouncilTabCapture;
-      const handler = which === 'tab' ? recognizer.start : recognizer.startPlayer;
+      const handler = which === 'tab' ? recognizer.start : ahead?.active ? ahead.begin : recognizer.startPlayer;
       const capture = handler({video,quality:'shared-grade',hints:meetingHints(),onCue:receive,
-        onCorrection:cue=>receive(cue,true),onStatus:text=>{
+        onCorrection:cue=>receive(cue,true),
+        onTiming:(externalId,wallEnd,cut)=>{
+          if(!validResult() || !Number.isFinite(wallEnd))return;
+          const id=callbackIds.get(externalId);
+          const entry=id && localCues.find(c=>c.id===id);
+          if(!entry)return;
+          const at=Date.parse(entry.observedAt);
+          if(!Number.isFinite(at))return;
+          // The timeline used by nameplates is wall time. A mid-sentence
+          // pause, playback-rate change or seek can change the span of a cue.
+          entry.end=entry.start+Math.max(.001,(wallEnd-at)/1000);
+          if(cut)entry.timingBasis='interrupted-playback';
+          shownPersonal.delete(String(id));
+          updateLocalSpeakers('live',at);
+          syncPersonal('live',true);render(currentRows());
+        },
+        onStatus:text=>{
           if (!validResult()) return;
           const message = personalCaptureStatus(text);
           const routine = !message || /^(?:음성 인식 모델(?: 준비 중|을 준비합니다)|음성 인식을 준비하고)/.test(message);
@@ -1271,7 +1340,8 @@
     }
     if (resume && liveVisible) video.play().catch(()=>{});
     showTrack();
-    startAutomaticPlayer();
+    if (window.CouncilLiveSync && liveVisible && meeting?.provider==='hls' && (ahead || personal) && hls) openBroadcast();
+    else startAutomaticPlayer();
   }
   el('live-record-link').addEventListener('click',event=>{
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !hasShared()) return;

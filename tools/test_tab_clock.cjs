@@ -244,5 +244,24 @@ async function checkUnexpectedModel() {
  await checkTurnClock();
  await checkLevelBoundary();
  await checkUnexpectedModel();
+ // A muted, not-yet-playing HLS buffer must run the same free model with
+ // media timestamps. A slow fetch between consecutive segments is no gap.
+ let push, closed=0;
+ const ahead=[], holes=[];
+ const preVideo={paused:true,currentTime:0,readyState:0,srcObject:null};
+ await window.CouncilTabCapture.startPlayer({video:preVideo,quality:'shared-grade',
+   aheadFeed:handler=>{push=handler;return ()=>closed++;},
+   onCue:cue=>ahead.push(cue),onGap:gap=>holes.push(gap)});
+ worker.onmessage(smallReady);
+ const pcm=new Float32Array(16000*5).fill(.05);
+ push(pcm,12); now+=6200; push(pcm,17);
+ const sent=worker.messages.find(m=>m.type==='audio');
+ assert.equal(sent.start,12);
+ assert.equal(sent.end,22);
+ assert.equal(sent.observedAt,12000);
+ worker.onmessage({data:{type:'result',start:sent.start,end:sent.end,text:'예산을 심사하겠습니다.'}});
+ assert.equal(ahead.length,1);assert.equal(ahead[0].observedAt,12000);
+ assert.equal(holes.length,0);
+ window.CouncilTabCapture.stop();assert.equal(closed,1);
  console.log('PASS: personal live captions use Small for player and tab audio, preserve the first speech, and report gaps without downgrading');
 })().catch(e=>{console.error(e);process.exitCode=1});

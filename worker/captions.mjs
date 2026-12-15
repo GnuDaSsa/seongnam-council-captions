@@ -349,7 +349,7 @@ async function nameplates(request, bucket, url, meetings, publicKey, clock, veri
   return error(409, 'Concurrent nameplate update');
 }
 
-export function createSite({assets, meetings, archiveMeetings = [], publicKey, attributeSpeakers, validateAcousticProof, validatePodiumProof, resolveArchiveVideo, resolveArchiveTranscript, vodArchiveMirror, dailyCatalog, reportHandler}, clock = Date.now) {
+export function createSite({assets, meetings, archiveMeetings = [], publicKey, attributeSpeakers, validateAcousticProof, validatePodiumProof, resolveArchiveVideo, resolveArchiveTranscript, vodArchiveMirror, dailyCatalog, reportHandler, liveSync}, clock = Date.now) {
   let verifier;
   const visualCache = new Map();
   const archiveMetadataById = new Map([...archiveMeetings,...meetings].map(archiveMetadata).filter(Boolean).map(m=>[m.id,m]));
@@ -504,8 +504,12 @@ export function createSite({assets, meetings, archiveMeetings = [], publicKey, a
     const isSchedule = url.pathname === '/api/live/schedule' || (dailyCatalog && url.pathname === '/data/live-meetings.json');
     const isCaption = ['/api/live/captions','/api/live/minutes','/api/live/minutes/recover'].includes(url.pathname);
     const isNameplate = url.pathname === '/api/live/nameplates';
+    const isSync = url.pathname === '/api/live/sync';
+    if (isSync && (!liveSync || !env.COUNCIL_WHISPER_ORIGIN || !env.COUNCIL_WHISPER_TOKEN)) {
+      return Response.json({ready:false},{status:request.method==='GET'?200:503,headers:jsonHeaders});
+    }
     let scheduledMeetings = meetings;
-    if (dailyCatalog && (isSchedule || isCaption || isNameplate)) {
+    if (dailyCatalog && (isSchedule || isCaption || isNameplate || isSync)) {
       if (isSchedule && !['GET','HEAD'].includes(request.method)) return error(405,'Read only');
       const id = url.searchParams.get('meetingId');
       if (id !== null && !/^[1-9]\d{0,11}$/.test(id)) return error(400,'Invalid meeting');
@@ -519,6 +523,7 @@ export function createSite({assets, meetings, archiveMeetings = [], publicKey, a
         scheduledMeetings = catalog.meetings;
       }
     }
+    if (isSync) return liveSync(request,env,scheduledMeetings.find(m=>m.id===url.searchParams.get('meetingId')));
     if (isNameplate) {
       const result = await nameplates(request, env.BUCKET, url, scheduledMeetings, publicKey, clock, verifySignature);
       if (request.method === 'PUT' && result.ok) visualCache.delete(url.searchParams.get('meetingId'));
