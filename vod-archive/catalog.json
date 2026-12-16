@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "launchDate": "2026-11-25",
   "sourceUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp",
-  "updatedAt": "2026-12-15T16:20:13Z",
+  "updatedAt": "2026-12-16T10:01:47Z",
   "meetings": [
     {
       "id": "5639",
@@ -519,8 +519,13 @@
       "session": 315,
       "durationSeconds": 25070,
       "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0001/20261204212953340.mp4/playlist.m3u8",
-      "status": "pending",
-      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+      "status": "official",
+      "coverage": "공식 공개 임시회의록 본문 · 영상 발언 시각과 동일 수록 범위 미확인",
+      "files": {
+        "txt": "/data/vod-archive/5599-b5e6b0cf3346fea4a7b49928d3210208ba873b56ab67e5b89e798ca5ec886ef4.txt",
+        "hwpx": "/data/vod-archive/5599-0f2390279d7f734b71d67cf6c2ad94734013edf565942e010cd6593252118c80.hwpx"
+      },
+      "minutesUrl": "https://www.sncouncil.go.kr/record/recordView.do?key=ad9f51a862b71ffd756ad6e5995eeb3e57b663610c43f0701c8181388565c79f78423ad6ab3a9cbc"
     },
     {
       "id": "5595",
