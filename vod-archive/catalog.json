@@ -2,8 +2,36 @@
   "schemaVersion": 1,
   "launchDate": "2026-11-25",
   "sourceUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp",
-  "updatedAt": "2026-12-16T10:01:47Z",
+  "updatedAt": "2026-12-17T02:57:21Z",
   "meetings": [
+    {
+      "id": "5643",
+      "title": "제3차 예산결산특별위원회-2",
+      "date": "2026-12-16",
+      "body": "예산결산특별위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5643&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0007&pageNo=1",
+      "registeredOn": "2026-12-16",
+      "session": 315,
+      "durationSeconds": 21435,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0007/20261216204737672.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
+    {
+      "id": "5641",
+      "title": "제3차 예산결산특별위원회-1",
+      "date": "2026-12-16",
+      "body": "예산결산특별위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5641&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0007&pageNo=1",
+      "registeredOn": "2026-12-16",
+      "session": 315,
+      "durationSeconds": 7313,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0007/20261216154832679.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
     {
       "id": "5639",
       "title": "제2차 예산결산특별위원회-2",
@@ -522,10 +550,10 @@
       "status": "official",
       "coverage": "공식 공개 임시회의록 본문 · 영상 발언 시각과 동일 수록 범위 미확인",
       "files": {
-        "txt": "/data/vod-archive/5599-b5e6b0cf3346fea4a7b49928d3210208ba873b56ab67e5b89e798ca5ec886ef4.txt",
-        "hwpx": "/data/vod-archive/5599-0f2390279d7f734b71d67cf6c2ad94734013edf565942e010cd6593252118c80.hwpx"
+        "txt": "/data/vod-archive/5599-def984df36c593b0de0e060c489b056913322718d2541f30976039f301875cf3.txt",
+        "hwpx": "/data/vod-archive/5599-88119c6fea78f33f6b47de15ab64c6c042a782abad1ade4a14aec0176887eab7.hwpx"
       },
-      "minutesUrl": "https://www.sncouncil.go.kr/record/recordView.do?key=ad9f51a862b71ffd756ad6e5995eeb3e57b663610c43f0701c8181388565c79f78423ad6ab3a9cbc"
+      "minutesUrl": "https://www.sncouncil.go.kr/record/recordView.do?key=1faebff682bbf02e522cd8661c3f7f5eb6703e13fdcb16339be8ed91b181a0b6796724f74be19e88"
     },
     {
       "id": "5595",
@@ -1065,18 +1093,13 @@
       "date": "2026-11-25",
       "body": "경제환경위원회",
       "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5552&position=0",
-      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0004&pageNo=1",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0004&pageNo=2",
       "registeredOn": "2026-11-25",
       "session": 315,
-      "durationSeconds": 17174,
-      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0004/20261125192421688.mp4/playlist.m3u8",
-      "liveMeetingId": "2853",
-      "status": "partial",
-      "coverage": "생중계 자막 14:31:16~18:50:07 (한국시간) · 기록된 중단 3건 · 영상 일부",
-      "files": {
-        "txt": "/data/vod-archive/5552-f71f8fd30f495f8fe88175223d0590233c21c15c96be6fb2a299af753469d0c1.txt",
-        "hwpx": "/data/vod-archive/5552-aa83fc16437e734abb44cd5944d4c9a02f31c0dc267c93f209937192ccd58e53.hwpx"
-      }
+      "durationSeconds": 15038,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0004/20261216140951752.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
     },
     {
       "id": "5551",
@@ -1084,18 +1107,13 @@
       "date": "2026-11-25",
       "body": "도시건설위원회",
       "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5551&position=0",
-      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0006&pageNo=1",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0006&pageNo=2",
       "registeredOn": "2026-11-25",
       "session": 315,
-      "durationSeconds": 16354,
-      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0006/20261125191027937.mp4/playlist.m3u8",
-      "liveMeetingId": "2855",
-      "status": "partial",
-      "coverage": "생중계 자막 14:29:16~16:53:19 (한국시간) · 기록된 중단 3건 · 영상 일부",
-      "files": {
-        "txt": "/data/vod-archive/5551-ad01d5fc6ae340c9e940e0b5b245dcce8f7b684f45db3b2ed68aeebd785807fa.txt",
-        "hwpx": "/data/vod-archive/5551-9505210d44bcae6dbd1dfa661692c15e4c21d4abd579907aacf10adb453fc114.hwpx"
-      }
+      "durationSeconds": 14781,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0006/20261216200036404.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
     },
     {
       "id": "5550",
