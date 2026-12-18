@@ -2,8 +2,50 @@
   "schemaVersion": 1,
   "launchDate": "2026-11-25",
   "sourceUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp",
-  "updatedAt": "2026-12-17T02:57:21Z",
+  "updatedAt": "2026-12-18T01:52:53Z",
   "meetings": [
+    {
+      "id": "5646",
+      "title": "제4차 예산결산특별위원회-3",
+      "date": "2026-12-17",
+      "body": "예산결산특별위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5646&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0007&pageNo=1",
+      "registeredOn": "2026-12-17",
+      "session": 315,
+      "durationSeconds": 5874,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0007/20261217220601790.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
+    {
+      "id": "5645",
+      "title": "제4차 예산결산특별위원회-2",
+      "date": "2026-12-17",
+      "body": "예산결산특별위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5645&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0007&pageNo=1",
+      "registeredOn": "2026-12-17",
+      "session": 315,
+      "durationSeconds": 12601,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0007/20261217202117249.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
+    {
+      "id": "5644",
+      "title": "제4차 예산결산특별위원회-1",
+      "date": "2026-12-17",
+      "body": "예산결산특별위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5644&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0007&pageNo=1",
+      "registeredOn": "2026-12-17",
+      "session": 315,
+      "durationSeconds": 6542,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0007/20261217161257201.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
     {
       "id": "5643",
       "title": "제3차 예산결산특별위원회-2",
@@ -550,10 +592,10 @@
       "status": "official",
       "coverage": "공식 공개 임시회의록 본문 · 영상 발언 시각과 동일 수록 범위 미확인",
       "files": {
-        "txt": "/data/vod-archive/5599-def984df36c593b0de0e060c489b056913322718d2541f30976039f301875cf3.txt",
-        "hwpx": "/data/vod-archive/5599-88119c6fea78f33f6b47de15ab64c6c042a782abad1ade4a14aec0176887eab7.hwpx"
+        "txt": "/data/vod-archive/5599-844bfd70352d10f55c3fdfd7da07566017dbca09286c94ac70efa5c65edea998.txt",
+        "hwpx": "/data/vod-archive/5599-c4103528f2147c2edd256d6e2868a3dff58be250cd3a701ca95da786c99038eb.hwpx"
       },
-      "minutesUrl": "https://www.sncouncil.go.kr/record/recordView.do?key=1faebff682bbf02e522cd8661c3f7f5eb6703e13fdcb16339be8ed91b181a0b6796724f74be19e88"
+      "minutesUrl": "https://www.sncouncil.go.kr/record/recordView.do?key=7b77d6d822aacd25a3326a6524125dd83658216555d6d56f03cd93629a8149599c470cda19e070d4"
     },
     {
       "id": "5595",
