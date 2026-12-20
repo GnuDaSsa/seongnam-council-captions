@@ -2,8 +2,22 @@
   "schemaVersion": 1,
   "launchDate": "2026-11-25",
   "sourceUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp",
-  "updatedAt": "2026-12-18T01:52:53Z",
+  "updatedAt": "2026-12-20T01:32:11Z",
   "meetings": [
+    {
+      "id": "5647",
+      "title": "제3차 본회의",
+      "date": "2026-12-18",
+      "body": "본회의",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5647&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0001&pageNo=1",
+      "registeredOn": "2026-12-18",
+      "session": 315,
+      "durationSeconds": 6786,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0001/20261218135530479.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
     {
       "id": "5646",
       "title": "제4차 예산결산특별위원회-3",
