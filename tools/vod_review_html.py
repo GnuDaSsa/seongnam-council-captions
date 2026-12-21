@@ -6,6 +6,7 @@ from urllib.parse import quote, urlsplit
 
 
 _REASONS = {
+    "boundary": "직전 구간과 단어 경계 중복", "context": "음성군·회의록 대조",
     "exact": "문구 일치", "approximate": "유사 문구", "adjacent_exact": "앞뒤 문구 일치",
     "ambiguous": "비슷한 대목이 여럿", "weak": "문구 차이 큼", "short": "짧은 구간",
     "acknowledgement": "짧은 맞장구", "missing_speaker": "회의록 화자 없음",
@@ -35,8 +36,21 @@ def _row(cue, offset, vod):
     reason = _REASONS.get(cue.get("reason"), "검토 필요")
     score = float(cue.get("score") or 0)
     similarity = f" · 문구 유사도 {score:.0%}" if 0 < score <= 1 else ""
-    missing = not name or speaker == "미확인"
+    if cue.get('reason') == 'context':
+        similarity = ''
+    note = escape(cue.get('evidence') or '')
+    if cue.get('directory'):
+        note += ' · ' + escape(cue['directory'])
+    for p in cue.get('visible', []):
+        note += '<br>' + _link(vod + str(int(p['seconds'])), '화면 명패 ' + p['name'])
+        note += ' · 후보 일치' if cue.get('plateMatch') else ' · 발언자와 별도 확인'
+    if cue.get('phrases'):
+        name = '구절만 대조'
+    missing = bool(cue.get('phrases')) or not name or speaker == "미확인"
     reference = escape(cue.get("reference") or "대조할 발언을 특정하지 못했습니다.")
+    if cue.get('phrases'):
+        reference = '<br>'.join(escape(f"‘{q['text']}’ → {q['role']} {q['name']} · {q['turnId']}") +
+            '<br>' + escape(q['reference']) for q in cue['phrases'])
     if cue.get('context'):
         reference += '<details><summary>앞뒤 일치 구간 사이의 회의록 보기</summary>' + '<br>'.join(
             escape(t) for t in cue['context']) + '</details>'
@@ -50,7 +64,7 @@ def _row(cue, offset, vod):
       </div>
       <div><small>음성 전사 <b>음성군 {escape(speaker)}</b></small><p>{escape(cue["text"])}</p></div>
       <div><small>회의록 대조 <b>후보 {escape(name or '미확인')}</b></small>
-        <p>{reference}</p><small>{escape(reason)}{similarity}　{turn}</small></div>
+        <p>{reference}</p><small>{escape(reason)}{similarity}　{turn}</small><br><small>{note}</small></div>
     </article>"""
 
 
@@ -66,6 +80,11 @@ def render(data, audio_name):
     vod = f"https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no={meeting}&position="
     title = escape(data["title"])
     rows = "".join(_row(cue, offset, vod) for cue in data["cues"])
+    totals = sum(bool(c.get('candidate')) for c in data['cues'])
+    extra = sum(bool(c.get('phrases')) for c in data['cues'])
+    status = {'no_video':'음성 파일 · 명패 영상 없음', 'scanned':'명패 판독 완료',
+              'partial':'일부 화면만 판독', 'unavailable':'명패 판독 불가',
+              'sampled':'공식 영상 표본 대조'}.get(data.get('plateStatus'), '')
     return f"""<!doctype html>
 <html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -73,15 +92,16 @@ def render(data, audio_name):
 <body><main>
 <header><a href="./index.html">← 전체 목록</a><div>성남시의회　/　발언 대조　·　{escape(str(data['date']))}</div>
 <h1>{title}</h1>
+<p>이름 후보 {totals}건　·　구절만 대조 {extra}건　·　{status}</p>
 {_link(data.get('sourceUrl') or '', '회의록 출처')}　{_link(vod + str(int(offset)), '영상 시작 위치')}
-<p>행을 누르면 해당 구간만 재생됩니다. 음성군은 이 녹음 안에서만 쓰는 구분이며, 이름은 회의록 문구로 찾은 후보입니다.</p>
+<p>행을 누르면 해당 구간만 재생됩니다. 음성군은 이 녹음 안에서만 쓰는 구분이며, 이름은 발언 후보입니다. 명패는 화면에 보인 사람을 나타냅니다.</p>
 </header>
 <section>
 <div class="player"><strong id="now">녹음 시작　{_time(offset)}</strong>
 <audio controls preload="metadata" src="./{quote(filename, safe='')}"></audio></div>
 <div class="filters">
 <input type="search" aria-label="발언 검색" placeholder="전사, 회의록, 이름 검색">
-<label><input type="checkbox"> 미확인만</label><span id="count" aria-live="polite"></span>
+<label><input type="checkbox"> 구절만 대조·미확인</label><span id="count" aria-live="polite"></span>
 </div>
 </section>
 {rows}<p id="empty" hidden>조건에 맞는 발언이 없습니다.</p>
@@ -157,12 +177,13 @@ def catalog(pages):
     items = []
     for stem, data in pages:
         counts = len(data['cues'])
+        partial = sum(bool(r.get('phrases')) for r in data['cues'])
         matched = sum(bool(r['candidate']) for r in data['cues'])
         items.append(f'''<a class="item" href="{quote(stem, safe='')}.html">
         <small>{escape(data['date'])}　·　VOD {escape(data['meetingId'])}</small>
         <h2>{escape(data['title'])}</h2>
         <strong>{_time(data['offset'])} – {_time(data['offset'] + data['duration'])}</strong>
-        <p>음성 {counts}구간　·　이름 후보 {matched}　·　미확인 {counts-matched}</p>
+        <p>음성 {counts}구간　·　이름 후보 {matched}　·　구절만 {partial}　·　미확인 {counts-matched-partial}</p>
         녹음과 회의록 대조하기 →</a>''')
     return f'''<!doctype html><html lang="ko"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -172,5 +193,5 @@ def catalog(pages):
     .item:hover{{border-color:#006962}}.item p,.item h2{{color:#1a3541}}.item h2{{font-size:20px}}
     </style><main><header>성남시의회　/　다시보기
     <h1>녹음과 회의록 대조</h1>
-    <p>구간을 선택해 원음과 전사, 회의록을 비교하세요. 이름은 문구로 추정한 후보입니다.</p>
+    <p>구간을 선택해 원음과 전사, 회의록을 비교하세요. 같은 음성군과 회의록, 명부로 이름 후보를 찾았습니다.</p>
     </header><div class="cards">{''.join(items)}</div></main></html>'''

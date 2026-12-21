@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 import wave
 
 from vod_match import match_turns
+from vod_plate import directory, scan
+from vod_attribution import attribute
 from vod_review_html import render, catalog
 
 DATA = Path(__file__).resolve().parents[1] / 'dist' / 'data'
@@ -131,7 +133,7 @@ def run_audio(pcm, offset, diarizer, processor, model):
     return cues
 
 
-def compare(cues, ref):
+def compare(cues, ref, observations=None):
     minutes = [dict(t, speaker=' '.join(filter(None, [t.get('role'), t.get('name')]))
                     if t.get('name') else '') for t in ref['turns']]
     usable = [dict(c, text='' if c['speaker'] == UNKNOWN else c['text']) for c in cues]
@@ -148,10 +150,12 @@ def compare(cues, ref):
             t = ref['turns'][idx]
             row.update(turnId=t['id'], reference=t['text'])
         rows.append(row)
+    if observations is not None:
+        rows = attribute(rows, ref, observations)
     anchors = [(i, r['minute_index']) for i, r in enumerate(rows) if r['candidate']]
     for (i, first), (j, last) in zip(anchors, anchors[1:]):
         if j > i + 1 and 1 < last - first <= 8:
-            rows[i+1]['context'] = [t['id'] + ' · ' + t['text'] for t in ref['turns'][first+1:last]]
+            rows[i+1]['context'] = [t['id'] + ' · ' + (t.get('name') or '') + ' · ' + t['text'] for t in ref['turns'][first+1:last]]
     return rows
 
 
@@ -181,6 +185,7 @@ def main():
             p.error('Invalid VOD offset')
         with Path(path).open('rb') as stream:
             digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+        file_start = offset
         seen = False
         for pcm in decode(Path(path)):
             if not np.isfinite(pcm).all():
@@ -192,8 +197,9 @@ def main():
             if audio.exists() or result.exists() or (args.out / (prefix+'.html')).exists():
                 raise FileExistsError(prefix)
             raw = run_audio(pcm, offset, diarizer, processor, model) if len(pcm) >= RATE else []
-            data = dict(meetingId=mid, title=meeting['title'], date=meeting['date'], offset=offset,
-                        sourceUrl=ref['sourceUrl'], duration=len(pcm)/RATE, cues=compare(raw, ref),
+            plates, status = scan(Path(path), mid, directory(ref)[1], compare(raw, ref), file_start)
+            data = dict(plates=plates, plateStatus=status, meetingId=mid, title=meeting['title'], date=meeting['date'], offset=offset,
+                        sourceUrl=ref['sourceUrl'], duration=len(pcm)/RATE, cues=compare(raw, ref, plates),
                         mediaHash=digest, sourceHash=hashlib.sha256(
                             (DATA/'vod-transcripts'/(mid+'.json')).read_bytes()).hexdigest())
             with wave.open(str(audio), 'wb') as f:

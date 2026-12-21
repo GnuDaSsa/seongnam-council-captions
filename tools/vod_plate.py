@@ -42,16 +42,16 @@ def observe(image, mid, seconds, members):
     return None
 
 
-def scan(path, mid, members, rows, offset, file_start):
+def scan(path, mid, members, rows, file_start):
     if path.suffix.lower() not in ('.mp4','.ts','.mkv','.webm') or not rows:
         return [], 'no_video'
     if os.name != 'nt' or not shutil.which('ffmpeg') or len(members) < 2:
         return [], 'unavailable'
     # Cover each voice cluster and unresolved speech first. Each query is file-only.
     seen, times = set(), []
-    for r in sorted(rows, key=lambda c: bool(c['candidate'])):
+    for r in sorted(rows, key=lambda c: bool(c.get('candidate'))):
         t = round((r['start']+r['end'])/2, 2)
-        if r['text'] and (r['speaker'] not in seen or not r['candidate']) and all(abs(t-s)>2 for s in times):
+        if r['text'] and (r['speaker'] not in seen or not r.get('candidate')) and all(abs(t-s)>2 for s in times):
             times.append(t)
             seen.add(r['speaker'])
         if len(times) == 18:
@@ -61,10 +61,14 @@ def scan(path, mid, members, rows, offset, file_start):
         image = Path(folder)/'frame.jpg'
         for t in times:
             try:
+                relative = t - file_start
+                # Decode the lead-in when transport streams start between keyframes.
+                seek = ['-ss', str(relative-12)] if relative > 12 else []
                 result = subprocess.run(['ffmpeg','-nostdin','-v','error','-protocol_whitelist','file',
-                    '-ss',str(t-file_start),'-i',str(path.resolve()),'-frames:v','1','-f','image2pipe',
+                    *seek,'-i',str(path.resolve()),'-ss',str(min(relative, 12)),'-frames:v','1','-f','image2pipe',
                     '-vcodec','mjpeg','pipe:1'], capture_output=True, timeout=18, check=True)
                 if not result.stdout:
+                    errors += 1
                     continue
                 image.write_bytes(result.stdout)
                 plate = observe(image, mid, t, members)
