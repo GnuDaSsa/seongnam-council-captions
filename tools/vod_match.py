@@ -114,7 +114,16 @@ def match_turns(cues, minutes):
                     (cue['end'] <= turn['start'] or cue['start'] >= turn['end'])):
                 hit, reason = None, 'time_conflict'
         if hit and hit[:2] < cursor:
-            hit, reason = None, "out_of_order"
+            # The cut can repeat a few syllables of the previous long sentence.
+            if (hit[0] == cursor[0] and cursor[1] - hit[1] <= 5 and hit[2] > cursor[1]
+                    and i and results[-1]['minute_index'] == hit[0]
+                    and cue["speaker"] == cues[i-1]["speaker"] and cue["speaker"] != "미확인"
+                    and min(len(texts[i-1]), len(text)) >= 40
+                    and min(results[-1]['score'], score) >= .95
+                    and 0 <= cue['start']-cues[i-1]['end'] < 1):
+                reason = 'boundary'
+            else:
+                hit, reason = None, "out_of_order"
         name = (minutes[hit[0]].get("speaker") or "").strip() if hit else ""
         if hit and name in ("", "미확인"):
             hit, name, reason = None, "", "missing_speaker"
