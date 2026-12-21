@@ -40,7 +40,13 @@ def _score(vector, prototypes):
 def _clean(text):
     text = re.sub(r'\s+', ' ', str(text or '')).strip()
     text = re.sub(r'^(?:(?:어|음|아|그)\s*[,，]\s*)+', '', text)
-    return re.sub(r'\s+([,.!?。，！？])', r'\1', text)
+    text = re.sub(r'\s+([,.!?。，！？])', r'\1', text)
+    text = re.sub(r'지리(?=하실\s+의원님|해\s*주시기)', '질의', text)
+    text = re.sub(r'세입세출 및 기금결상 승인한(?= 예비)', '세입세출 및 기금결산 승인안', text)
+    text = re.sub(r'성남시의(?= 제\s*\d+차 정례회)', '성남시의회', text)
+    text = re.sub(r'의회사무부(?= [가-힣]+위원회 담당)', '의회사무국', text)
+    text = re.sub(r'^정의(?= 사유는[.?]?$)', '정회', text)
+    return re.sub(r'종양제(?=\s*봉투)', '종량제', text)
 
 
 def train(rows):
@@ -89,8 +95,9 @@ def predict(model, rows):
     for row in rows:
         groups[_key(row)].append(row)
     decisions = {}
+    eligible = set()
     for key, group in groups.items():
-        if key[2].strip() in ('', '\ubbf8\ud655\uc778', 'unknown'):
+        if key[2].strip() in ('', '미확인', 'unknown'):
             decisions[key] = ''
             continue
         visible = Counter(_name(r.get('visible')) for r in group if _name(r.get('visible')))
@@ -104,12 +111,16 @@ def predict(model, rows):
                for i, a in enumerate(vectors) for b in vectors[i+1:]):
             decisions[key] = ''
             continue
+        eligible.add(key)
         # Self-introduction must be an entire sentence in the speaker's own
         # turn: title, person name, and the Korean declarative ending.
         # A vocative or a longer sentence is not a self-introduction.
-        intro = re.compile(r'^(?:\uc548\ub155\ud558\uc2ed\ub2c8\uae4c[,.]?\s*)?(?:\uc800\ub294\s*)?(?:[\uac00-\ud7a3]{1,12}(?:\uacfc\uc7a5|\uad6d\uc7a5|\ub2f4\ub2f9\uad00|\ud300\uc7a5|\uc8fc\ubb34\uad00|\uc758\uc6d0|\uc704\uc6d0\uc7a5|\uc804\ubb38\uc704\uc6d0|\uc0ac\ubb34\uad6d\uc7a5)|\uacfc\uc7a5|\uad6d\uc7a5|\ub2f4\ub2f9\uad00|\ud300\uc7a5|\uc8fc\ubb34\uad00|\uc758\uc6d0|\uc704\uc6d0\uc7a5)\s+([\uac00-\ud7a3]{2,4})\uc785\ub2c8\ub2e4[.!]?$', re.UNICODE)
-        introduced = {m.group(1) for r in group if _vector(r) and (m := intro.fullmatch(_clean(r.get('text'))))}
-        consistent = (len(vectors) >= 2 and all(len(a) == len(b) and sum(x*y for x, y in zip(a, b)) >= 0.8
+        intro = re.compile(
+            r'^(?:네[, ]+)?(?:안녕하십니까[?,. ]*\s*)?(?:저는\s*)?'
+            r'(?:[가-힣]{2,12}\s+담당\s+)?(?:[가-힣]{1,12})?'
+            r'(?:과장|국장|담당관|팀장|주무관|의원|위원장|전문위원|사무국장)\s+([가-힣]{2,4})입니다(?:[.!]|$)')
+        introduced = {m.group(1) for r in group if _vector(r) and (m := intro.match(_clean(r.get('text'))))}
+        consistent = (len(vectors) >= 2 and all(len(a) == len(b) and sum(x*y for x, y in zip(a, b)) >= 0.55
                        for i, a in enumerate(vectors) for b in vectors[i+1:]))
         plate_rows = [r for r in group if _name(r.get('visible')) and _vector(r)]
         plate_vectors = [_vector(r) for r in plate_rows]
@@ -137,6 +148,45 @@ def predict(model, rows):
         decisions[key] = (ranked[0][0] if ranked and ranked[0][1] >= model['threshold']
                           and (len(ranked) == 1 or ranked[0][1] - ranked[1][1] >= 0.03)
                           and (not visible or ranked[0][0] in visible) else '')
+    # A narrowly formed presiding invitation may identify the immediately
+    # following different speaker. Roster names are data, never hardcoded.
+    by_clip = defaultdict(list)
+    for r in rows:
+        by_clip[_key(r)[:2]].append(r)
+    for clip_rows in by_clip.values():
+        try:
+            ordered = sorted(clip_rows, key=lambda r: float(r['start']))
+        except (KeyError, TypeError, ValueError):
+            continue
+        for prev, cur in zip(ordered, ordered[1:]):
+            key = _key(cur)
+            if key not in eligible or decisions[key] or _key(prev) == key:
+                continue
+            try:
+                gap = float(cur['start']) - float(prev['end'])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not 0 <= gap <= 8:
+                continue
+            prompt = _clean(prev.get('text'))
+            question = _clean(cur.get('text'))
+            if len(question) < 20 or not re.search(r'질의|질문|궁금|조례 발의|개정 이유', question):
+                continue
+            # Entire turn must be the presiding invitation, not a discussion
+            # referring to or quoting another member.
+            match = re.fullmatch(r'(?:네[,.]?\s*)?(?:다음(?:으로)?\s*)?([가-힣]{2,4})\s*의원님[,.]?\s*(?:질의|질문)(?:해|하여)\s*(?:주시기\s*바랍니다|주십시오)[.!]?', prompt)
+            if not match and decisions.get(_key(prev)) and len(groups[key]) >= 2:
+                match = re.fullmatch(r'([가-힣]{2,4})\s*[위의]원님[.!]?', prompt)
+            if not match:
+                continue
+            members = cur.get('members') or prev.get('members') or []
+            if not isinstance(members, list):
+                continue
+            names = {_name(x) for x in members if isinstance(x, str) and _name(x)}
+            spoken = match.group(1)
+            matches = {n for n in names if n == spoken or (len(spoken) == 2 and len(n) == 3 and n.endswith(spoken))}
+            if len(matches) == 1:
+                decisions[key] = next(iter(matches))
     result = []
     for row in rows:
         text = _clean(row.get('text'))

@@ -32,15 +32,30 @@ class VodTrainTest(unittest.TestCase):
     def test_self_intro_and_plate_seeds(self):
         m = train([])
         common = dict(meetingId='m', clip='c', speaker='S1', embedding=[1, 0])
-        intro = dict(common, text='\uad50\ud1b5\uacfc\uc7a5 \uae40\uac00\ub098\uc785\ub2c8\ub2e4.')
-        other = dict(common, text='\ub124')
-        self.assertEqual([x['candidate'] for x in predict(m, [intro, other])], ['\uae40\uac00\ub098']*2)
-        called = dict(common, text='\uad50\ud1b5\uacfc\uc7a5 \uae40\uac00\ub098\ub2d8 \ub098\uc640\uc8fc\uc138\uc694')
+        intro = dict(common, text='교통과장 김가나입니다.')
+        other = dict(common, text='네')
+        self.assertEqual([x['candidate'] for x in predict(m, [intro, other])], ['김가나']*2)
+        called = dict(common, text='교통과장 김가나님 나와주세요')
         self.assertEqual(predict(m, [called, other])[0]['candidate'], '')
-        plate = dict(common, text='\ub124', visible='\uae40\uac00\ub098 \uacfc\uc7a5')
-        self.assertEqual(predict(m, [dict(plate, start=0, end=1), dict(plate, start=2, end=3)])[0]['candidate'], '\uae40\uac00\ub098')
-        self.assertEqual(predict(m, [dict(plate, speaker='\ubbf8\ud655\uc778')]*2)[0]['candidate'], '')
+        plate = dict(common, text='네', visible='김가나 과장')
+        self.assertEqual(predict(m, [dict(plate, start=0, end=1), dict(plate, start=2, end=3)])[0]['candidate'], '김가나')
+        self.assertEqual(predict(m, [dict(plate, speaker='미확인')]*2)[0]['candidate'], '')
         self.assertEqual(predict(m, [plate, dict(plate, embedding=[0, 1])])[0]['candidate'], '')
+
+    def test_roster_invitation_and_narrow_caption_fixes(self):
+        model = train([])
+        chair = dict(meetingId='m', clip='c', speaker='S1', start=0, end=3,
+                     text='김가나 의원님 질의해 주시기 바랍니다.', members=['김가나', '박다라'])
+        turn = dict(meetingId='m', clip='c', speaker='S2', start=4, end=8,
+                    text='예 저는 이 사업에 대해서 질문을 드리겠습니다', members=chair['members'])
+        self.assertEqual(predict(model, [chair, turn])[1]['candidate'], '김가나')
+        self.assertEqual(predict(model, [dict(chair, text='가나 의원님 질의해 주시기 바랍니다.'), turn])[1]['candidate'], '김가나')
+        ambiguous = ['김가나', '박가나']
+        self.assertEqual(predict(model, [dict(chair, text='가나 의원님 질의해 주시기 바랍니다.'), dict(turn, members=ambiguous)])[1]['candidate'], '')
+        self.assertEqual(predict(model, [dict(chair, text='김가나 의원님이 질의했습니다.'), turn])[1]['candidate'], '')
+        text='지리하실 의원님 종양제 봉투 100원은 아닙니다'
+        expected='질의하실 의원님 종량제 봉투 100원은 아닙니다'
+        self.assertEqual(predict(model, [{'text':text}])[0]['text'], expected)
 
 if __name__ == '__main__':
     unittest.main()

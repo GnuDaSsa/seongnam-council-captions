@@ -8,7 +8,7 @@ import hashlib
 from vod_cohere import decode, read, RATE, DATA
 from vod_train import train, predict
 
-FIELDS = ('meetingId','clip','start','end','speaker','text','embedding','visible')
+FIELDS = ('meetingId','clip','start','end','speaker','text','embedding','visible','members')
 
 
 def inputs(rows):
@@ -18,9 +18,14 @@ def inputs(rows):
 def examples(folder, model):
     from acoustic_tracker import SherpaExtractor
     extractor = SherpaExtractor(model)
+    archive=read(DATA/'vod-index.json')['meetings']
+    roster=read(DATA/'vod-rosters.json')['snapshots']
     rows = []
     for file in sorted(folder.glob('[0-9]*-*.json')):
         data = read(file)
+        links={m.get('minutesUrl') for m in archive if str(m['id'])==data['meetingId']}
+        members=sorted({name for item in roster if item.get('sourceUrl') and item['sourceUrl'] in links
+                        for name in item['members']})
         media = next(p for p in (file.with_suffix('.wav'),file.with_suffix('.ts')) if p.exists())
         if data.get('mediaHash') and hashlib.sha256(media.read_bytes()).hexdigest()!=data['mediaHash']:
             raise ValueError('media mismatch')
@@ -32,7 +37,7 @@ def examples(folder, model):
             vec = extractor.embed(pcm[a:b]) if b-a >= RATE*.7 else None
             names = {p['name'] for p in data.get('plates',[]) if p['meetingId']==data['meetingId']
                      and cue['start']<=p['seconds']<cue['end']}
-            rows.append(dict(clip=file.stem,meetingId=data['meetingId'],start=cue['start'],end=cue['end'],
+            rows.append(dict(members=members,clip=file.stem,meetingId=data['meetingId'],start=cue['start'],end=cue['end'],
                 speaker=cue['speaker'],text=cue['text'],visible=next(iter(names)) if len(names)==1 else '',
                 embedding=vec.tolist() if vec is not None else []))
     if not rows:
