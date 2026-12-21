@@ -29,5 +29,18 @@ class VodTrainTest(unittest.TestCase):
         model = train([{'text':'그레서', 'reference':'그래서'}])
         self.assertEqual(predict(model, [{'text':'그레서'}])[0]['text'], '그레서')
 
+    def test_self_intro_and_plate_seeds(self):
+        m = train([])
+        common = dict(meetingId='m', clip='c', speaker='S1', embedding=[1, 0])
+        intro = dict(common, text='\uad50\ud1b5\uacfc\uc7a5 \uae40\uac00\ub098\uc785\ub2c8\ub2e4.')
+        other = dict(common, text='\ub124')
+        self.assertEqual([x['candidate'] for x in predict(m, [intro, other])], ['\uae40\uac00\ub098']*2)
+        called = dict(common, text='\uad50\ud1b5\uacfc\uc7a5 \uae40\uac00\ub098\ub2d8 \ub098\uc640\uc8fc\uc138\uc694')
+        self.assertEqual(predict(m, [called, other])[0]['candidate'], '')
+        plate = dict(common, text='\ub124', visible='\uae40\uac00\ub098 \uacfc\uc7a5')
+        self.assertEqual(predict(m, [dict(plate, start=0, end=1), dict(plate, start=2, end=3)])[0]['candidate'], '\uae40\uac00\ub098')
+        self.assertEqual(predict(m, [dict(plate, speaker='\ubbf8\ud655\uc778')]*2)[0]['candidate'], '')
+        self.assertEqual(predict(m, [plate, dict(plate, embedding=[0, 1])])[0]['candidate'], '')
+
 if __name__ == '__main__':
     unittest.main()

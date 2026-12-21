@@ -90,6 +90,9 @@ def predict(model, rows):
         groups[_key(row)].append(row)
     decisions = {}
     for key, group in groups.items():
+        if key[2].strip() in ('', '\ubbf8\ud655\uc778', 'unknown'):
+            decisions[key] = ''
+            continue
         visible = Counter(_name(r.get('visible')) for r in group if _name(r.get('visible')))
         if len(visible) > 1:
             decisions[key] = ''
@@ -99,6 +102,26 @@ def predict(model, rows):
         # Conflicting embeddings signal an unreliable anonymous-speaker group.
         if any(len(a) != len(b) or sum(x*y for x, y in zip(a, b)) < 0.45
                for i, a in enumerate(vectors) for b in vectors[i+1:]):
+            decisions[key] = ''
+            continue
+        # Self-introduction must be an entire sentence in the speaker's own
+        # turn: title, person name, and the Korean declarative ending.
+        # A vocative or a longer sentence is not a self-introduction.
+        intro = re.compile(r'^(?:\uc548\ub155\ud558\uc2ed\ub2c8\uae4c[,.]?\s*)?(?:\uc800\ub294\s*)?(?:[\uac00-\ud7a3]{1,12}(?:\uacfc\uc7a5|\uad6d\uc7a5|\ub2f4\ub2f9\uad00|\ud300\uc7a5|\uc8fc\ubb34\uad00|\uc758\uc6d0|\uc704\uc6d0\uc7a5|\uc804\ubb38\uc704\uc6d0|\uc0ac\ubb34\uad6d\uc7a5)|\uacfc\uc7a5|\uad6d\uc7a5|\ub2f4\ub2f9\uad00|\ud300\uc7a5|\uc8fc\ubb34\uad00|\uc758\uc6d0|\uc704\uc6d0\uc7a5)\s+([\uac00-\ud7a3]{2,4})\uc785\ub2c8\ub2e4[.!]?$', re.UNICODE)
+        introduced = {m.group(1) for r in group if _vector(r) and (m := intro.fullmatch(_clean(r.get('text'))))}
+        consistent = (len(vectors) >= 2 and all(len(a) == len(b) and sum(x*y for x, y in zip(a, b)) >= 0.8
+                       for i, a in enumerate(vectors) for b in vectors[i+1:]))
+        plate_rows = [r for r in group if _name(r.get('visible')) and _vector(r)]
+        plate_vectors = [_vector(r) for r in plate_rows]
+        plate_vectors = [v for v in plate_vectors if v]
+        plate_confirmed = (len(visible) == 1 and sum(visible.values()) >= 2 and len(plate_vectors) >= 2 and len({(r.get('start'), r.get('end')) for r in plate_rows}) >= 2
+                           and all(len(a) == len(b) and sum(x*y for x, y in zip(a,b)) >= 0.8
+                                   for i, a in enumerate(plate_vectors) for b in plate_vectors[i+1:]))
+        seeds = introduced | (set(visible) if plate_confirmed else set())
+        if consistent and len(seeds) == 1 and (not visible or next(iter(seeds)) in visible):
+            decisions[key] = next(iter(seeds))
+            continue
+        if len(seeds) > 1:
             decisions[key] = ''
             continue
         combined = defaultdict(list)
