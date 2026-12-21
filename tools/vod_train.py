@@ -3,6 +3,7 @@
 No transcript or gold labels are consulted at prediction time. Speaker IDs are
 scoped to a clip; embeddings are matched only within the same meeting.
 """
+from vod_caption_filter import suggest
 import math
 import difflib
 import re
@@ -192,7 +193,7 @@ def predict(model, rows):
         center = centers.get(_key(row))
         v = _vector(row)
         compatible = not v or not center or (len(v) == len(center) and sum(a*b for a,b in zip(v, center)) >= 0.55)
-        result.append({'candidate': decisions[_key(row)] if compatible and re.search(r'[\uac00-\ud7a3A-Za-z0-9]', text) else '', 'text': text})
+        result.append({'candidate': decisions[_key(row)] if compatible and re.search(r'[\uac00-\ud7a3A-Za-z0-9]', text) else '', 'text': suggest(text)})
     return result
 
 

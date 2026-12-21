@@ -1,0 +1,515 @@
+[
+  {
+    "clip": "5483-2320.652",
+    "start": 2321.358,
+    "turnIds": [
+      "5483-turn-0199"
+    ],
+    "status": "single",
+    "reference": "시가 제작해서 시가 하라고."
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2322.809,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2324.615,
+    "turnIds": [
+      "5483-turn-0202"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2325.678,
+    "turnIds": [
+      "5483-turn-0202"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2326.353,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2326.454,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2326.775,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2327.534,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2328.901,
+    "turnIds": [
+      "5483-turn-0203",
+      "5483-turn-0204"
+    ],
+    "status": "mixed",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2334.622,
+    "turnIds": [
+      "5483-turn-0205"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2335.584,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2336.242,
+    "turnIds": [
+      "5483-turn-0205"
+    ],
+    "status": "single",
+    "reference": "그 쓰레기 용기의 소유가 왜 배출자가 돼야 되냐고요."
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2341.574,
+    "turnIds": [
+      "5483-turn-0206"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2343.616,
+    "turnIds": [
+      "5483-turn-0206"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2355.462,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2355.682,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2355.834,
+    "turnIds": [
+      "5483-turn-0207"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2356.745,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2357.217,
+    "turnIds": [
+      "5483-turn-0207"
+    ],
+    "status": "single",
+    "reference": "우리 거리 쓰레기통 있잖아요."
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2359.242,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2359.867,
+    "turnIds": [
+      "5483-turn-0207"
+    ],
+    "status": "single",
+    "reference": "그거는 어떤 기준으로 설치가 돼요?"
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2362.094,
+    "turnIds": [
+      "5483-turn-0208"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2365.503,
+    "turnIds": [
+      "5483-turn-0208"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2367.039,
+    "turnIds": [
+      "5483-turn-0208"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2367.511,
+    "turnIds": [
+      "5483-turn-0208"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2369.283,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2369.857,
+    "turnIds": [
+      "5483-turn-0208"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2374.008,
+    "turnIds": [
+      "5483-turn-0209"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2374.751,
+    "turnIds": [
+      "5483-turn-0209"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2375.561,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2375.763,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2376.59,
+    "turnIds": [
+      "5483-turn-0209"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2377.417,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2377.839,
+    "turnIds": [
+      "5483-turn-0210"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2379.037,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2379.374,
+    "turnIds": [
+      "5483-turn-0211"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2380.842,
+    "turnIds": [
+      "5483-turn-0213"
+    ],
+    "status": "single",
+    "reference": "아니잖아요."
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2381.889,
+    "turnIds": [
+      "5483-turn-0214"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2382.496,
+    "turnIds": [
+      "5483-turn-0215"
+    ],
+    "status": "single",
+    "reference": "그러니까 내가 말씀드리는 거잖아요."
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2384.015,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2384.454,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2384.572,
+    "turnIds": [
+      "5483-turn-0216"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2384.994,
+    "turnIds": [
+      "5483-turn-0217"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2385.652,
+    "turnIds": [
+      "5483-turn-0217"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2388.369,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2388.807,
+    "turnIds": [
+      "5483-turn-0217"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2389.989,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2390.225,
+    "turnIds": [
+      "5483-turn-0218"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2393.245,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2397.076,
+    "turnIds": [
+      "5483-turn-0220"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2401.683,
+    "turnIds": [
+      "5483-turn-0221"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2402.442,
+    "turnIds": [
+      "5483-turn-0221"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2403.016,
+    "turnIds": [
+      "5483-turn-0221"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2405.902,
+    "turnIds": [
+      "5483-turn-0222"
+    ],
+    "status": "single",
+    "reference": "저는 배출자한테 줘서는 안 된다고 얘기를 하는 건데."
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2409.969,
+    "turnIds": [
+      "5483-turn-0222"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2320.652",
+    "start": 2412.5,
+    "turnIds": [
+      "5483-turn-0222"
+    ],
+    "status": "single",
+    "reference": "배출자 개인한테 이게 귀속되게 해서는 안 된다고 말씀을 드리는 건데요."
+  },
+  {
+    "clip": "5483-2466.164",
+    "start": 2466.195,
+    "turnIds": [
+      "5483-turn-0230"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2466.164",
+    "start": 2478.699,
+    "turnIds": [
+      "5483-turn-0230"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2466.164",
+    "start": 2495.459,
+    "turnIds": [
+      "5483-turn-0230"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2466.164",
+    "start": 2511.699,
+    "turnIds": [
+      "5483-turn-0230",
+      "5483-turn-0232",
+      "5483-turn-0233",
+      "5483-turn-0234"
+    ],
+    "status": "mixed",
+    "reference": ""
+  },
+  {
+    "clip": "5483-2466.164",
+    "start": 2525.46,
+    "turnIds": [
+      "5483-turn-0234"
+    ],
+    "status": "single",
+    "reference": "그래서 그런 부분을 저희가 집행부에서 또 조례 개정을, 보완책을 내려고 조례 개정을 추진하고 있습니다. 그래서 그런 것들이 좀 완성이 되면 저희도 나중에 지금 위원님 말씀 주신 대로 거점배출시설이 꼭 필요한 지역이라면 분당 같은 경우도 검토를 해 볼 계획입니다."
+  }
+]
