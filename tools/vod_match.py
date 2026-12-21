@@ -108,6 +108,11 @@ def match_turns(cues, minutes):
                     reason = "adjacent_exact"
                 else:
                     hit, reason = None, "short"
+        if hit:
+            turn = minutes[hit[0]]
+            if (turn.get('start') is not None and turn.get('end') is not None and
+                    (cue['end'] <= turn['start'] or cue['start'] >= turn['end'])):
+                hit, reason = None, 'time_conflict'
         if hit and hit[:2] < cursor:
             hit, reason = None, "out_of_order"
         name = (minutes[hit[0]].get("speaker") or "").strip() if hit else ""
