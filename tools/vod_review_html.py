@@ -6,6 +6,7 @@ from urllib.parse import quote, urlsplit
 
 
 _REASONS = {
+    "passage": "인접 구절 대조", "mixed": "복수 발언 가능성", "voice": "음성·문맥 추정",
     "boundary": "직전 구간과 단어 경계 중복", "context": "음성군·회의록 대조",
     "exact": "문구 일치", "approximate": "유사 문구", "adjacent_exact": "앞뒤 문구 일치",
     "ambiguous": "비슷한 대목이 여럿", "weak": "문구 차이 큼", "short": "짧은 구간",
@@ -55,6 +56,9 @@ def _row(cue, offset, vod):
         reference += '<details><summary>앞뒤 일치 구간 사이의 회의록 보기</summary>' + '<br>'.join(
             escape(t) for t in cue['context']) + '</details>'
     turn = escape(cue.get("turnId") or "")
+    correction = ''
+    if cue.get('corrected') and cue['corrected']!=cue['text']:
+        correction = '<small>교정 제안</small><p>'+escape(cue['corrected'])+'</p>'
     return f"""
     <article class="{'pending' if missing else ''}" data-from="{begin}" data-to="{finish}">
       <div class="timing">
@@ -62,7 +66,7 @@ def _row(cue, offset, vod):
         <small>{end - start:.1f}초</small>
         {_link(vod + str(int(start)), "원본 영상")}
       </div>
-      <div><small>음성 전사 <b>음성군 {escape(speaker)}</b></small><p>{escape(cue["text"])}</p></div>
+      <div><small>음성 전사 <b>음성군 {escape(speaker)}</b></small><p>{escape(cue["text"])}</p>{correction}</div>
       <div><small>회의록 대조 <b>후보 {escape(name or '미확인')}</b></small>
         <p>{reference}</p><small>{escape(reason)}{similarity}　{turn}</small><br><small>{note}</small></div>
     </article>"""

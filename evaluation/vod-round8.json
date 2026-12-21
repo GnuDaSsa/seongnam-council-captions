@@ -1,0 +1,99 @@
+{
+  "development": {
+    "before": {
+      "total": 199,
+      "single": 158,
+      "correct": 140,
+      "captionRows": 69,
+      "chars": 2899,
+      "rawErrors": 106,
+      "filteredErrors": 79,
+      "numberChanges": 0,
+      "empty": 12,
+      "unknown": 22,
+      "abstain": 18,
+      "mixed": 7,
+      "unsupported": 8,
+      "accuracy": 0.88608
+    },
+    "whole": {
+      "total": 199,
+      "single": 158,
+      "correct": 145,
+      "captionRows": 69,
+      "chars": 2899,
+      "rawErrors": 106,
+      "filteredErrors": 79,
+      "numberChanges": 0,
+      "empty": 12,
+      "unknown": 22,
+      "mixed": 7,
+      "abstain": 13,
+      "accuracy": 0.91772
+    },
+    "phrasesIncluded": {
+      "total": 199,
+      "single": 158,
+      "correct": 154,
+      "captionRows": 69,
+      "chars": 2899,
+      "rawErrors": 106,
+      "filteredErrors": 79,
+      "numberChanges": 0,
+      "empty": 12,
+      "unknown": 22,
+      "mixed": 7,
+      "abstain": 4,
+      "accuracy": 0.97468
+    }
+  },
+  "new": {
+    "before": {
+      "total": 61,
+      "single": 39,
+      "correct": 27,
+      "captionRows": 9,
+      "chars": 234,
+      "rawErrors": 10,
+      "filteredErrors": 10,
+      "numberChanges": 0,
+      "unknown": 9,
+      "wrong": 1,
+      "empty": 11,
+      "mixed": 2,
+      "unsupported": 3,
+      "abstain": 11,
+      "accuracy": 0.69231
+    },
+    "whole": {
+      "total": 61,
+      "single": 39,
+      "correct": 30,
+      "captionRows": 9,
+      "chars": 234,
+      "rawErrors": 10,
+      "filteredErrors": 10,
+      "numberChanges": 0,
+      "unknown": 9,
+      "abstain": 9,
+      "empty": 11,
+      "mixed": 2,
+      "accuracy": 0.76923
+    },
+    "phrasesIncluded": {
+      "total": 61,
+      "single": 39,
+      "correct": 33,
+      "captionRows": 9,
+      "chars": 234,
+      "rawErrors": 10,
+      "filteredErrors": 10,
+      "numberChanges": 0,
+      "unknown": 9,
+      "abstain": 6,
+      "empty": 11,
+      "mixed": 2,
+      "accuracy": 0.84615
+    }
+  }
+}

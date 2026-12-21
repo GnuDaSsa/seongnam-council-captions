@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 import wave
 
 from vod_match import match_turns
+from vod_passage import reconcile
+from vod_caption_filter import suggest
 from vod_plate import directory, scan
 from vod_attribution import attribute
 from vod_review_html import render, catalog
@@ -159,6 +161,38 @@ def compare(cues, ref, observations=None):
     return rows
 
 
+def reviewed_captions(raw, ref, plates, predictions=None):
+    rows = compare(raw,ref,plates)
+    if predictions is None:
+        predictions = reconcile(rows,ref['turns'],[dict(candidate='') for _ in rows])
+    for row,pred in zip(rows,predictions,strict=True):
+        if 'start' in pred and (row['start'] != pred['start'] or row['text'] != pred['raw']):
+            raise ValueError('Review input mismatch')
+        row['corrected'] = pred.get('text',suggest(row['text']))
+        if pred['mixed']:
+            row.update(candidate='',reason='mixed',minute_index=None,reference='',turnId='',
+                       evidence='서로 다른 발언이 포함될 수 있어 이름 보류', score=0)
+            row.pop('plateMatch',None)
+        elif pred['source']=='passage':
+            idx=pred['passage']
+            t=ref['turns'][idx]
+            row.update(candidate=' '.join(filter(None,[t.get('role'),t['name']])),minute_index=idx,
+                       reason='passage',turnId=t['id'],reference=t['text'],score=0,
+                       evidence='근처 회의록의 발언 순서와 문구 대조')
+            row.pop('context',None)
+            row.pop('phrases',None)
+        elif pred['source']=='voice':
+            row.update(candidate=pred['candidate'],reason='voice',score=0,
+                       evidence='다른 녹화에서 학습한 음성 또는 자기소개·호명으로 추정')
+        elif pred['phrase'] is not None:
+            t=ref['turns'][pred['phrase']]
+            row.update(phrases=[dict(text=row['text'],role=t.get('role',''),name=t['name'],
+                                     reference=t['text'],turnId=t['id'])])
+        elif not pred['candidate']:
+            row.pop('phrases',None)
+    return rows
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for key in ('model', 'seg', 'emb', 'out'):
@@ -199,7 +233,7 @@ def main():
             raw = run_audio(pcm, offset, diarizer, processor, model) if len(pcm) >= RATE else []
             plates, status = scan(Path(path), mid, directory(ref)[1], compare(raw, ref), file_start)
             data = dict(plates=plates, plateStatus=status, meetingId=mid, title=meeting['title'], date=meeting['date'], offset=offset,
-                        sourceUrl=ref['sourceUrl'], duration=len(pcm)/RATE, cues=compare(raw, ref, plates),
+                        sourceUrl=ref['sourceUrl'], duration=len(pcm)/RATE, cues=reviewed_captions(raw, ref, plates),
                         mediaHash=digest, sourceHash=hashlib.sha256(
                             (DATA/'vod-transcripts'/(mid+'.json')).read_bytes()).hexdigest())
             with wave.open(str(audio), 'wb') as f:

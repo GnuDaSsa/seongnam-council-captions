@@ -6,8 +6,8 @@ from vod_train import _clean
 
 
 def canonical(text):
-    s = _normalize(_clean(text))
-    return s.replace('의원님','위원님')
+    s=re.sub(r'(?<!\w)(\w{2,})\s+\1(?=[ .?!]|$)',r'\1',_clean(text))
+    return _normalize(s).replace('의원님','위원님')
 
 
 def anchors(rows, i, step):
@@ -140,6 +140,13 @@ def reconcile(rows, turns, voice):
         elif not c.get('candidate') and (s in ('그러면','그런데') or len(s)<3 or c.get('phrases') or
              (c.get('reason')=='weak' and len(re.findall(r'[.?!]',c['text']))>=2)):
             name=''
+        # Sub-second fragments have no independent CAM++ vector. A nearby
+        # change to another cluster can make a group vote unreliable.
+        if (name and source=='voice' and c['end']-c['start']<.7
+                and i and rows[i-1]['speaker'] not in ('미확인', c['speaker'])):
+            prior=proposed[i-1]
+            if prior and prior!=name:
+                name=''
         if name and not c.get('candidate') and not voice[i].get('candidate') and hit is None:
             name=''
         out.append(dict(candidate=name or '', source=source if name else 'pending',
