@@ -79,7 +79,23 @@
   // missing number, a person's name or a clause from the agenda.
   function correctCommitteeTerms(text) {
     if (spellingDiscussion.test(text) || /["'‘’“”「」『』]/u.test(text)) return text;
-    return text
+    // tools/vod_caption_filter.py, round 8. Keep each match within one caption line.
+    const filtered = text
+      .replace(/^자작을(?=[ \t]*정돈(?:해|하여)[ \t]*주시)/u, '좌석을')
+      .replace(/위원회를[ \t]*개회(?=하겠습니다)/gu, '위원회를 개의')
+      .replace(/우리[ \t]+위원의(?=[ \t]+소집에[ \t]+관)/gu, '우리 위원회')
+      .replace(/(\d+[ \t]*차[ \t]*정례)에(?=[ \t]*관련[ \t]*[가-힣]+위원회)/gu, '$1회')
+      .replace(/근본[ \t]+회기의(?=[ \t]+위원님들께서[ \t]+심사)/gu, '금번 회기에')
+      .replace(/회의[ \t]+진행[ \t]+중에(?=[ \t]+앞서)/gu, '회의 진행에')
+      .replace(/(?<![\p{L}\p{N}_])(안건|의안|조례안)[ \t]+\1(?=과[ \t]+일정)/gu, '$1')
+      .replace(/조례안에(?=[ \t]+개정[ \t]*취지)/gu, '조례안의')
+      .replace(/(?<![\p{L}\p{N}_])정의(?=[ \t]+요청을[ \t]+(?:좀[ \t]+)?드리)/gu, '정회')
+      .replace(/(?<![\p{L}\p{N}_])정의(?=[ \t]+시간은[ \t]+알아서[ \t]+마치)/gu, '정회')
+      .replace(/거점[ \t]*배수출(?=[ \t]*시설)/gu, '거점 배출')
+      .replace(/닌미(?=[ \t]*현상)/gu, '님비')
+      .replace(/조례[ \t]+계정(?=에[ \t]+담아)/gu, '조례 개정');
+    const numbers = value => (value.match(/\p{Nd}+/gu) || []).join('|');
+    return (numbers(filtered) === numbers(text) ? filtered : text)
       .replace(/(성원이[ \t]+)되었음으로(?=[ \t]+제[ \t]*\d+회)/gu, '$1되었으므로')
       .replace(/(제[ \t]*\d+회[ \t]+성남시의회)의?(?=[ \t]+제[ \t]*\d+(?:자|차)[ \t]+정(?:래회|례회|내외))/gu, '$1')
       .replace(/(성남시의회[ \t]+제[ \t]*\d+)(?:자|차)[ \t]+(?:정래회의?|정내외)(?=[ \t]|$|[.])/gu, '$1차 정례회')
