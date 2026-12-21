@@ -1,0 +1,439 @@
+[
+  {
+    "clip": "5483-1610.843",
+    "start": 1610.874,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1611.313,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1611.836,
+    "turnIds": [
+      "5483-turn-0129"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1612.916,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1613.658,
+    "turnIds": [
+      "5483-turn-0129"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1614.3,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1614.856,
+    "turnIds": [
+      "5483-turn-0129"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1618.637,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1619.092,
+    "turnIds": [
+      "5483-turn-0129"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1620.611,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1620.999,
+    "turnIds": [
+      "5483-turn-0129"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1626.905,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1627.817,
+    "turnIds": [
+      "5483-turn-0131",
+      "5483-turn-0132"
+    ],
+    "status": "mixed",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1630.55,
+    "turnIds": [
+      "5483-turn-0134"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1632.17,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1632.575,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1632.626,
+    "turnIds": [
+      "5483-turn-0135"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1633.976,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1635.528,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1635.967,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1636.355,
+    "turnIds": [
+      "5483-turn-0137"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1638.313,
+    "turnIds": [],
+    "status": "unknown",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1638.752,
+    "turnIds": [
+      "5483-turn-0137"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1639.764,
+    "turnIds": [
+      "5483-turn-0137"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1640.355,
+    "turnIds": [
+      "5483-turn-0137"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1644.692,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1644.894,
+    "turnIds": [
+      "5483-turn-0137"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1646.48,
+    "turnIds": [
+      "5483-turn-0138"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1649.889,
+    "turnIds": [
+      "5483-turn-0138"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1662.866,
+    "turnIds": [
+      "5483-turn-0138",
+      "5483-turn-0139"
+    ],
+    "status": "mixed",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1664.84,
+    "turnIds": [
+      "5483-turn-0139"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1666.089,
+    "turnIds": [
+      "5483-turn-0140",
+      "5483-turn-0141"
+    ],
+    "status": "mixed",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1668.266,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1668.603,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1668.722,
+    "turnIds": [
+      "5483-turn-0142"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1688.881,
+    "turnIds": [
+      "5483-turn-0142"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1693.055,
+    "turnIds": [
+      "5483-turn-0144"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1696.042,
+    "turnIds": [
+      "5483-turn-0144"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1696.43,
+    "turnIds": [
+      "5483-turn-0145"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1610.843",
+    "start": 1697.578,
+    "turnIds": [],
+    "status": "empty",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1981.646",
+    "start": 1981.677,
+    "turnIds": [
+      "5483-turn-0187"
+    ],
+    "status": "single",
+    "reference": "너도나도 배출자가 될 수 있어요. 저희는 그래서 중간에 거점배출지역을 만들어놓은 거잖아요. 지금 너무 잘하고 있는데 왜 수정·중원은 거점배출, 분당은 이 똑같은 문제를"
+  },
+  {
+    "clip": "5483-1981.646",
+    "start": 1996.476,
+    "turnIds": [
+      "5483-turn-0187"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1981.646",
+    "start": 1998.603,
+    "turnIds": [
+      "5483-turn-0187"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1981.646",
+    "start": 2000.256,
+    "turnIds": [
+      "5483-turn-0187"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1981.646",
+    "start": 2002.703,
+    "turnIds": [
+      "5483-turn-0187"
+    ],
+    "status": "single",
+    "reference": "거기에 이렇게 갇혀 있었는지 좀 안타깝습니다. 그래서 이런 조례가 필요한 것을 환기시킨 백진규 의원님의 이유에 대해서 깊이 공감하고, 그렇지만 이것을 해결하는 방법은 지금 하고 있다, 성남에서."
+  },
+  {
+    "clip": "5483-1981.646",
+    "start": 2018.443,
+    "turnIds": [
+      "5483-turn-0187"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1981.646",
+    "start": 2035.12,
+    "turnIds": [
+      "5483-turn-0187"
+    ],
+    "status": "single",
+    "reference": "그렇지 않습니까."
+  },
+  {
+    "clip": "5483-1981.646",
+    "start": 2036.183,
+    "turnIds": [
+      "5483-turn-0188"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1981.646",
+    "start": 2037.381,
+    "turnIds": [
+      "5483-turn-0189"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1981.646",
+    "start": 2037.888,
+    "turnIds": [
+      "5483-turn-0190"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1981.646",
+    "start": 2054.054,
+    "turnIds": [
+      "5483-turn-0190"
+    ],
+    "status": "single",
+    "reference": ""
+  },
+  {
+    "clip": "5483-1981.646",
+    "start": 2063.082,
+    "turnIds": [
+      "5483-turn-0190"
+    ],
+    "status": "single",
+    "reference": ""
+  }
+]

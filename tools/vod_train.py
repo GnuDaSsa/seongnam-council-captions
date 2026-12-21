@@ -96,21 +96,26 @@ def predict(model, rows):
         groups[_key(row)].append(row)
     decisions = {}
     eligible = set()
+    centers = {}
     for key, group in groups.items():
         if key[2].strip() in ('', '미확인', 'unknown'):
             decisions[key] = ''
             continue
         visible = Counter(_name(r.get('visible')) for r in group if _name(r.get('visible')))
-        if len(visible) > 1:
-            decisions[key] = ''
-            continue
         vectors = [_vector(r) for r in group]
         vectors = [v for v in vectors if v]
-        # Conflicting embeddings signal an unreliable anonymous-speaker group.
-        if any(len(a) != len(b) or sum(x*y for x, y in zip(a, b)) < 0.45
-               for i, a in enumerate(vectors) for b in vectors[i+1:]):
-            decisions[key] = ''
-            continue
+        # A medoid and a supermajority tolerate isolated noisy embeddings.
+        if vectors:
+            def near(a, b):
+                return len(a) == len(b) and sum(x*y for x, y in zip(a, b)) >= 0.55
+            center = max(vectors, key=lambda a: sum(near(a, b) for b in vectors))
+            inliers = [v for v in vectors if near(center, v)]
+            if len(vectors) > 1 and (len(inliers) < 2 or len(inliers) / len(vectors) < 2/3):
+                decisions[key] = ''
+                continue
+            centers[key] = center
+        else:
+            inliers = []
         eligible.add(key)
         # Self-introduction must be an entire sentence in the speaker's own
         # turn: title, person name, and the Korean declarative ending.
@@ -120,25 +125,17 @@ def predict(model, rows):
             r'(?:[가-힣]{2,12}\s+담당\s+)?(?:[가-힣]{1,12})?'
             r'(?:과장|국장|담당관|팀장|주무관|의원|위원장|전문위원|사무국장)\s+([가-힣]{2,4})입니다(?:[.!]|$)')
         introduced = {m.group(1) for r in group if _vector(r) and (m := intro.match(_clean(r.get('text'))))}
-        consistent = (len(vectors) >= 2 and all(len(a) == len(b) and sum(x*y for x, y in zip(a, b)) >= 0.55
-                       for i, a in enumerate(vectors) for b in vectors[i+1:]))
-        plate_rows = [r for r in group if _name(r.get('visible')) and _vector(r)]
-        plate_vectors = [_vector(r) for r in plate_rows]
-        plate_vectors = [v for v in plate_vectors if v]
-        plate_confirmed = (len(visible) == 1 and sum(visible.values()) >= 2 and len(plate_vectors) >= 2 and len({(r.get('start'), r.get('end')) for r in plate_rows}) >= 2
-                           and all(len(a) == len(b) and sum(x*y for x, y in zip(a,b)) >= 0.8
-                                   for i, a in enumerate(plate_vectors) for b in plate_vectors[i+1:]))
-        seeds = introduced | (set(visible) if plate_confirmed else set())
-        if consistent and len(seeds) == 1 and (not visible or next(iter(seeds)) in visible):
-            decisions[key] = next(iter(seeds))
+        consistent = len(inliers) >= 2
+        if consistent and len(introduced) == 1:
+            decisions[key] = next(iter(introduced))
             continue
-        if len(seeds) > 1:
+        if len(introduced) > 1:
             decisions[key] = ''
             continue
         combined = defaultdict(list)
         for row in group:
             v = _vector(row)
-            if v:
+            if v and v in inliers:
                 # Never use the same clip as an acoustic training example.
                 pool = [p for p in model['prototypes'].get(key[0], []) if p[2] != key[1]]
                 for name, score in _score(v, pool).items():
@@ -146,8 +143,7 @@ def predict(model, rows):
         scores = {name: sum(vals)/len(vals) for name, vals in combined.items()}
         ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
         decisions[key] = (ranked[0][0] if ranked and ranked[0][1] >= model['threshold']
-                          and (len(ranked) == 1 or ranked[0][1] - ranked[1][1] >= 0.03)
-                          and (not visible or ranked[0][0] in visible) else '')
+                          and (len(ranked) == 1 or ranked[0][1] - ranked[1][1] >= 0.10) else '')
     # A narrowly formed presiding invitation may identify the immediately
     # following different speaker. Roster names are data, never hardcoded.
     by_clip = defaultdict(list)
@@ -193,3 +189,62 @@ def predict(model, rows):
         text = ' '.join(model['replacements'].get(word, word) for word in text.split())
         result.append({'candidate': decisions[_key(row)] if re.search(r'[가-힣A-Za-z0-9]', text) else '', 'text': text})
     return result
+
+
+def predict_refined(model, rows, *, floor=.8, margin=.12):
+    """Add high-confidence per-utterance matches to conservative predictions.
+
+    Explicit conflict, missing text, unidentified speakers and possible overlap
+    remain abstentions. Thresholds are intentionally fixed and conservative.
+    """
+    rows = list(rows)
+    output = predict(model, rows)
+    proposed = {}
+    groups = defaultdict(list)
+    for i, row in enumerate(rows):
+        groups[_key(row)].append(i)
+        if output[i]['candidate'] or _key(row)[2].strip().lower() in ('', '\ubbf8\ud655\uc778', 'unknown'):
+            continue
+        text = _clean(row.get('text'))
+        if len(re.findall(r'[\uac00-\ud7a3A-Za-z0-9]', text)) < 15:
+            continue
+        if row.get('overlap') or row.get('mixed') or row.get('conflict'):
+            continue
+        if row.get('status') in ('mixed', 'unknown', 'empty'):
+            continue
+        try:
+            duration = float(row['end']) - float(row['start'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not 2 <= duration <= 45 or not math.isfinite(duration):
+            continue
+        def overlaps(other):
+            if _key(other)[:2] != _key(row)[:2] or _key(other) == _key(row):
+                return False
+            try:
+                return float(other['start']) < float(row['end']) and float(row['start']) < float(other['end'])
+            except (KeyError, TypeError, ValueError):
+                return False
+        if any(overlaps(other) for other in rows):
+            continue
+        vector = _vector(row)
+        if not vector:
+            continue
+        pool = [p for p in model['prototypes'].get(_key(row)[0], []) if p[2] != _key(row)[1]]
+        scores = sorted(_score(vector, pool).items(), key=lambda item: item[1], reverse=True)
+        if not scores or scores[0][1] < max(floor, model['threshold']):
+            continue
+        if len(scores) > 1 and scores[0][1] - scores[1][1] < margin:
+            continue
+        proposed[i] = scores[0][0]
+    for key, indices in groups.items():
+        # A group with competing high-confidence identities is not resolved by
+        # arbitrarily choosing one; preserve all original abstentions.
+        identities = {proposed[i] for i in indices if i in proposed}
+        identities.update(output[i]['candidate'] for i in indices if output[i]['candidate'])
+        if len(identities) != 1:
+            continue
+        for i in indices:
+            if i in proposed:
+                output[i]['candidate'] = proposed[i]
+    return output

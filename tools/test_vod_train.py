@@ -1,5 +1,5 @@
 import unittest
-from vod_train import train, predict
+from vod_train import train, predict, predict_refined
 
 class VodTrainTest(unittest.TestCase):
     def test_held_out_and_no_gold_leak(self):
@@ -56,6 +56,19 @@ class VodTrainTest(unittest.TestCase):
         text='지리하실 의원님 종양제 봉투 100원은 아닙니다'
         expected='질의하실 의원님 종량제 봉투 100원은 아닙니다'
         self.assertEqual(predict(model, [{'text':text}])[0]['text'], expected)
+
+    def test_refined_per_utterance_strong_match_and_guards(self):
+        model = train([dict(meetingId='m', clip='a', embedding=[1, 0], gold='\uae40\uac00'),
+                       dict(meetingId='m', clip='a', embedding=[0, 1], gold='\ubc15\ub098')])
+        row = dict(meetingId='m', clip='b', speaker='S1', start=0, end=5,
+                   embedding=[1, 0], text='\uc774 \uc0ac\uc5c5\uc5d0 \ub300\ud558\uc5ec \uad6c\uccb4\uc801\uc73c\ub85c \uc9c8\ubb38\ud558\uaca0\uc2b5\ub2c8\ub2e4')
+        bad = dict(row, start=6, end=11, embedding=[-1, 0], text='\uc774 \uc0ac\uc5c5\uc758 \uad6c\uccb4\uc801\uc778 \ub0b4\uc6a9\uc744 \uc124\uba85\ud574 \uc8fc\uc138\uc694')
+        self.assertEqual(predict(model, [row, bad])[0]['candidate'], '')
+        self.assertEqual(predict_refined(model, [row, bad])[0]['candidate'], '\uae40\uac00')
+        for patch in ({'speaker':'\ubbf8\ud655\uc778'}, {'text':''}, {'overlap':True}, {'visible':'\ubc15\ub098'}, {'embedding':[0.7,0.7]}):
+            self.assertEqual(predict_refined(model, [dict(row, **patch), bad])[0]['candidate'], '')
+        competing = dict(bad, embedding=[0, 1])
+        self.assertTrue(all(not x['candidate'] for x in predict_refined(model, [row, competing])))
 
 if __name__ == '__main__':
     unittest.main()
