@@ -15,7 +15,7 @@ class VodTrainTest(unittest.TestCase):
         self.assertEqual(predict(model, [base])[0]['candidate'], '')
         self.assertEqual(predict(model, [dict(base, embedding=[1, 0])])[0]['candidate'], '이나다')
         self.assertEqual(predict(model, [dict(base, embedding=[1, 0], text='...')])[0]['candidate'], '')
-        self.assertEqual(predict(model, [dict(base, embedding=[1, 0], visible='박가 의원')])[0]['candidate'], '')
+        self.assertEqual(predict(model, [dict(base, embedding=[1, 0], visible='박가 의원')])[0]['candidate'], '\uc774\ub098\ub2e4')
 
     def test_mixed_group_abstains(self):
         model = train([dict(meetingId='m', clip='a', embedding=[1, 0], gold='이나다')])
@@ -38,7 +38,7 @@ class VodTrainTest(unittest.TestCase):
         called = dict(common, text='교통과장 김가나님 나와주세요')
         self.assertEqual(predict(m, [called, other])[0]['candidate'], '')
         plate = dict(common, text='네', visible='김가나 과장')
-        self.assertEqual(predict(m, [dict(plate, start=0, end=1), dict(plate, start=2, end=3)])[0]['candidate'], '김가나')
+        self.assertEqual(predict(m, [dict(plate, start=0, end=1), dict(plate, start=2, end=3)])[0]['candidate'], '')
         self.assertEqual(predict(m, [dict(plate, speaker='미확인')]*2)[0]['candidate'], '')
         self.assertEqual(predict(m, [plate, dict(plate, embedding=[0, 1])])[0]['candidate'], '')
 
@@ -65,10 +65,20 @@ class VodTrainTest(unittest.TestCase):
         bad = dict(row, start=6, end=11, embedding=[-1, 0], text='\uc774 \uc0ac\uc5c5\uc758 \uad6c\uccb4\uc801\uc778 \ub0b4\uc6a9\uc744 \uc124\uba85\ud574 \uc8fc\uc138\uc694')
         self.assertEqual(predict(model, [row, bad])[0]['candidate'], '')
         self.assertEqual(predict_refined(model, [row, bad])[0]['candidate'], '\uae40\uac00')
-        for patch in ({'speaker':'\ubbf8\ud655\uc778'}, {'text':''}, {'overlap':True}, {'visible':'\ubc15\ub098'}, {'embedding':[0.7,0.7]}):
+        for patch in ({'speaker':'\ubbf8\ud655\uc778'}, {'text':''}, {'overlap':True}, {'embedding':[0.7,0.7]}):
             self.assertEqual(predict_refined(model, [dict(row, **patch), bad])[0]['candidate'], '')
         competing = dict(bad, embedding=[0, 1])
         self.assertTrue(all(not x['candidate'] for x in predict_refined(model, [row, competing])))
+
+    def test_plates_never_assign_and_robust_acoustic_vote(self):
+        model = train([dict(meetingId='m', clip='a', embedding=[1, 0], gold='\uc7a5\uac00'),
+                       dict(meetingId='m', clip='a', embedding=[0, 1], gold='\uc11c\ub098')])
+        base = dict(meetingId='m', clip='b', speaker='S1', text='\uc5c5\ubb34 \ud604\ud669\uc5d0 \ub300\ud574 \uc0c1\uc138\ud788 \uc124\uba85\ub4dc\ub9ac\uaca0\uc2b5\ub2c8\ub2e4', visible='\uc11c\ub098', start=0, end=4)
+        rows = [dict(base, embedding=[1,0], start=i*5, end=i*5+4) for i in range(3)] + [dict(base, embedding=[-1,0], start=15, end=19)]
+        result = predict(model, rows)
+        self.assertEqual([r['candidate'] for r in result], ['\uc7a5\uac00']*3 + [''])
+        self.assertTrue(all(not r['candidate'] for r in predict(train([]), rows)))
+        self.assertEqual(predict_refined(model, rows, floor=.8, margin=.12)[0]['candidate'], '\uc7a5\uac00')
 
 if __name__ == '__main__':
     unittest.main()

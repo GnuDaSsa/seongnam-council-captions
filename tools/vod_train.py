@@ -101,9 +101,11 @@ def predict(model, rows):
         if key[2].strip() in ('', '미확인', 'unknown'):
             decisions[key] = ''
             continue
-        visible = Counter(_name(r.get('visible')) for r in group if _name(r.get('visible')))
         vectors = [_vector(r) for r in group]
         vectors = [v for v in vectors if v]
+        long_vectors = [_vector(r) for r in group if len(re.findall(r'[\uac00-\ud7a3A-Za-z0-9]', str(r.get('text') or ''))) >= 15 and _vector(r)]
+        if len(long_vectors) >= 2:
+            vectors = long_vectors
         # A medoid and a supermajority tolerate isolated noisy embeddings.
         if vectors:
             def near(a, b):
@@ -124,7 +126,7 @@ def predict(model, rows):
             r'^(?:네[, ]+)?(?:안녕하십니까[?,. ]*\s*)?(?:저는\s*)?'
             r'(?:[가-힣]{2,12}\s+담당\s+)?(?:[가-힣]{1,12})?'
             r'(?:과장|국장|담당관|팀장|주무관|의원|위원장|전문위원|사무국장)\s+([가-힣]{2,4})입니다(?:[.!]|$)')
-        introduced = {m.group(1) for r in group if _vector(r) and (m := intro.match(_clean(r.get('text'))))}
+        introduced = {m.group(1) for r in group if _vector(r) in inliers and (m := intro.match(_clean(r.get('text'))))}
         consistent = len(inliers) >= 2
         if consistent and len(introduced) == 1:
             decisions[key] = next(iter(introduced))
@@ -142,7 +144,7 @@ def predict(model, rows):
                     combined[name].append(score)
         scores = {name: sum(vals)/len(vals) for name, vals in combined.items()}
         ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
-        decisions[key] = (ranked[0][0] if ranked and ranked[0][1] >= model['threshold']
+        decisions[key] = (ranked[0][0] if ranked and ranked[0][1] >= max(0.7, model['threshold'])
                           and (len(ranked) == 1 or ranked[0][1] - ranked[1][1] >= 0.10) else '')
     # A narrowly formed presiding invitation may identify the immediately
     # following different speaker. Roster names are data, never hardcoded.
@@ -187,7 +189,10 @@ def predict(model, rows):
     for row in rows:
         text = _clean(row.get('text'))
         text = ' '.join(model['replacements'].get(word, word) for word in text.split())
-        result.append({'candidate': decisions[_key(row)] if re.search(r'[가-힣A-Za-z0-9]', text) else '', 'text': text})
+        center = centers.get(_key(row))
+        v = _vector(row)
+        compatible = not v or not center or (len(v) == len(center) and sum(a*b for a,b in zip(v, center)) >= 0.55)
+        result.append({'candidate': decisions[_key(row)] if compatible and re.search(r'[\uac00-\ud7a3A-Za-z0-9]', text) else '', 'text': text})
     return result
 
 
@@ -209,8 +214,6 @@ def predict_refined(model, rows, *, floor=.8, margin=.12):
         if len(re.findall(r'[\uac00-\ud7a3A-Za-z0-9]', text)) < 15:
             continue
         if row.get('overlap') or row.get('mixed') or row.get('conflict'):
-            continue
-        if row.get('status') in ('mixed', 'unknown', 'empty'):
             continue
         try:
             duration = float(row['end']) - float(row['start'])
