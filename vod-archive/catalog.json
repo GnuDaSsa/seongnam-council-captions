@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "launchDate": "2026-11-25",
   "sourceUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp",
-  "updatedAt": "2026-12-23T03:01:10Z",
+  "updatedAt": "2026-12-24T02:59:51Z",
   "meetings": [
     {
       "id": "5650",
@@ -15,8 +15,13 @@
       "session": 315,
       "durationSeconds": 538,
       "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0002/20261222161604501.mp4/playlist.m3u8",
-      "status": "pending",
-      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+      "status": "official",
+      "coverage": "공식 공개 임시회의록 본문 · 영상 발언 시각과 동일 수록 범위 미확인",
+      "files": {
+        "txt": "/data/vod-archive/5650-62b1295b0ee8c8568ce66557137578ee52819308abdf224759185eb5c2fc3472.txt",
+        "hwpx": "/data/vod-archive/5650-aeb902504f0d966a0dadfc25a21ad422832bf9e47aca36fc4c6a50c243f3ba3b.hwpx"
+      },
+      "minutesUrl": "https://www.sncouncil.go.kr/record/recordView.do?key=ebbd01eb6de242acc2afaf84e16ceb5b58b2944f69e94e9dcebf6161fb9fef9fdb09a909dbe19cd5"
     },
     {
       "id": "5647",
@@ -1033,15 +1038,15 @@
     },
     {
       "id": "5563",
-      "title": "문화복지체육위원회 2026년도 행정사무감사 (제2일차)-2",
+      "title": "문화복지체육위원회 2026년도 행정사무감사 (제2일차)",
       "date": "2026-11-26",
       "body": "문화복지체육위원회",
       "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5563&position=0",
       "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0005&pageNo=2",
       "registeredOn": "2026-11-26",
       "session": 315,
-      "durationSeconds": 11088,
-      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0005/20261127095206523.mp4/playlist.m3u8",
+      "durationSeconds": 22867,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0005/20261223193219408.mp4/playlist.m3u8",
       "status": "pending",
       "coverage": "공식 영상 공개 · 회의록 파일 미제공"
     },
