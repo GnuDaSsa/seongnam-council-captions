@@ -1,6 +1,81 @@
 {
-  "date": "2026-12-27",
-  "schedule": "https://cast.sncouncil.go.kr/schedule/live_schedule.jsp?sch_year=2026&sch_month=12&sch_day=27",
-  "sessionTitle": null,
-  "meetings": []
+  "date": "2026-12-28",
+  "schedule": "https://cast.sncouncil.go.kr/schedule/live_schedule.jsp?sch_year=2026&sch_month=12&sch_day=28",
+  "sessionTitle": "제 316회 임시회",
+  "meetings": [
+    {
+      "id": "2923",
+      "committee": "본회의",
+      "title": "본회의",
+      "fullTitle": "제 316회 임시회 제 1차 본회의",
+      "label": "◦ 제1차",
+      "agenda": [
+        "∙ 제316회 성남시의회 임시회 회기 결정의 건",
+        "∙ 2026년도 제6회 추가경정예산안 제안설명의 건",
+        "∙ 기타 안건처리",
+        "∙ 경제환경위원회 운영결과",
+        "보고 및 의결",
+        "∙ 예산결산특별위원회 운영결과 보고 및 의결",
+        "∙ 2027년도 일반 및 특별회계 세입·세출예산안(재의요구안)",
+        "◦ 폐 회"
+      ],
+      "time": "방송시간 : 09:30 ~ 23:59",
+      "scheduledAt": "2026-12-28T09:30:00+09:00",
+      "endsAt": "2026-12-28T23:59:00+09:00",
+      "officialPage": "https://cast.sncouncil.go.kr/live/flashPlayer.jsp?live_no=2923",
+      "provider": "hls",
+      "source": "https://cast.sncouncil.go.kr/live/flashPlayer.jsp?live_no=2923",
+      "playlist": "https://cast.sncouncil.go.kr:4443/live/ch0.sdp/playlist.m3u8",
+      "members": [],
+      "staffRoster": []
+    },
+    {
+      "id": "2924",
+      "committee": "경제환경위원회",
+      "title": "경제환경위원회",
+      "fullTitle": "제 316회 임시회 제 1차 경제환경위원회",
+      "label": "◦ 상임위원회 운영",
+      "agenda": [
+        "∙ 조례안 등 일반의안 심사",
+        "∙ 2026년도 제6회 추가경정예산안 예비심사"
+      ],
+      "time": "방송시간 : 10:00 ~ 23:59",
+      "scheduledAt": "2026-12-28T10:00:00+09:00",
+      "endsAt": "2026-12-28T23:59:00+09:00",
+      "officialPage": "https://cast.sncouncil.go.kr/live/flashPlayer.jsp?live_no=2924",
+      "provider": null,
+      "source": null,
+      "playlist": null,
+      "members": [
+        "안광환",
+        "장일남",
+        "김옥수",
+        "서은경",
+        "정봉규",
+        "정연화",
+        "조우현"
+      ],
+      "staffRoster": [],
+      "memberSource": "https://www.sncouncil.go.kr/committee/C050/main.do"
+    },
+    {
+      "id": "2925",
+      "committee": "예산결산특별위원회",
+      "title": "예산결산특별위원회",
+      "fullTitle": "제 316회 임시회 제 1차 예산결산특별위원회",
+      "label": "◦ 운영",
+      "agenda": [
+        "∙ 2026년도 제6회 추가경정예산안 종합심사"
+      ],
+      "time": "방송시간 : 13:30 ~ 23:59",
+      "scheduledAt": "2026-12-28T13:30:00+09:00",
+      "endsAt": "2026-12-28T23:59:00+09:00",
+      "officialPage": "https://cast.sncouncil.go.kr/live/flashPlayer.jsp?live_no=2925",
+      "provider": "hls",
+      "source": "https://cast.sncouncil.go.kr/live/flashPlayer.jsp?live_no=2925",
+      "playlist": "https://cast.sncouncil.go.kr:4443/live/ch1.sdp/playlist.m3u8",
+      "members": [],
+      "staffRoster": []
+    }
+  ]
 }
