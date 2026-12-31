@@ -2,8 +2,111 @@
   "schemaVersion": 1,
   "launchDate": "2026-11-25",
   "sourceUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp",
-  "updatedAt": "2026-12-30T03:09:47Z",
+  "updatedAt": "2026-12-31T03:15:06Z",
   "meetings": [
+    {
+      "id": "5663",
+      "title": "제1차 본회의",
+      "date": "2026-12-30",
+      "body": "본회의",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5663&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0001&pageNo=1",
+      "registeredOn": "2026-12-30",
+      "session": 317,
+      "durationSeconds": 1575,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0001/20261231100823158.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
+    {
+      "id": "5662",
+      "title": "제1차 행정교육위원회",
+      "date": "2026-12-30",
+      "body": "행정교육위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5662&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0003&pageNo=1",
+      "registeredOn": "2026-12-30",
+      "session": 317,
+      "durationSeconds": 7248,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0003/20261231100411393.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
+    {
+      "id": "5660",
+      "title": "제1차 예산결산특별위원회",
+      "date": "2026-12-30",
+      "body": "예산결산특별위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5660&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0007&pageNo=1",
+      "registeredOn": "2026-12-30",
+      "session": 317,
+      "durationSeconds": 9985,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0007/20261230175709652.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
+    {
+      "id": "5659",
+      "title": "제1차 도시건설위원회",
+      "date": "2026-12-30",
+      "body": "도시건설위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5659&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0006&pageNo=1",
+      "registeredOn": "2026-12-30",
+      "session": 317,
+      "durationSeconds": 5633,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0006/20261230151704915.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
+    {
+      "id": "5658",
+      "title": "제1차 문화복지체육위원회",
+      "date": "2026-12-30",
+      "body": "문화복지체육위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5658&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0005&pageNo=1",
+      "registeredOn": "2026-12-30",
+      "session": 317,
+      "durationSeconds": 11434,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0005/20261230145015525.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
+    {
+      "id": "5657",
+      "title": "제1차 경제환경위원회",
+      "date": "2026-12-30",
+      "body": "경제환경위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5657&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0004&pageNo=1",
+      "registeredOn": "2026-12-30",
+      "session": 317,
+      "durationSeconds": 8096,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0004/20261230144148198.mp4/playlist.m3u8",
+      "status": "pending",
+      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+    },
+    {
+      "id": "5656",
+      "title": "제1차 의회운영위원회",
+      "date": "2026-12-30",
+      "body": "의회운영위원회",
+      "officialPage": "https://cast.sncouncil.go.kr/vod/vod_view.jsp?pk_vod_no=5656&position=0",
+      "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0002&pageNo=1",
+      "registeredOn": "2026-12-30",
+      "session": 317,
+      "durationSeconds": 179,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0002/20261230102137781.mp4/playlist.m3u8",
+      "status": "official",
+      "coverage": "공식 공개 임시회의록 본문 · 영상 발언 시각과 동일 수록 범위 미확인",
+      "files": {
+        "txt": "/data/vod-archive/5656-0bb012e13cf9bdbfff51cf2f1b3465924529c4062f215d620dc0cccb47175fef.txt",
+        "hwpx": "/data/vod-archive/5656-6bf97953e98f75382595f64c3f5df56d3984e81f294fac235df6a30daf1b307b.hwpx"
+      },
+      "minutesUrl": "https://www.sncouncil.go.kr/record/recordView.do?key=cdd87895400d2eccdef6849d177c49f0b36e984db400f24493ad2ce61e2a03a92a8edf27dc5a201a"
+    },
     {
       "id": "5655",
       "title": "제1차 의회운영위원회 [폐회중]",
@@ -15,8 +118,13 @@
       "session": 316,
       "durationSeconds": 112,
       "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0002/20261229111755010.mp4/playlist.m3u8",
-      "status": "pending",
-      "coverage": "공식 영상 공개 · 회의록 파일 미제공"
+      "status": "official",
+      "coverage": "공식 공개 임시회의록 본문 · 영상 발언 시각과 동일 수록 범위 미확인",
+      "files": {
+        "txt": "/data/vod-archive/5655-1d059195c75b0491d7b1d883c61400d4acdeffcab0cc71afe1036343b00bbf91.txt",
+        "hwpx": "/data/vod-archive/5655-f8ca14c0510689c2a1cb5c2fc55ccb030b9c2504cd9293cf4b1d3a08d981d55e.hwpx"
+      },
+      "minutesUrl": "https://www.sncouncil.go.kr/record/recordView.do?key=a14e9ca8f9f251368b649a8743ac5566d346725895fff1290a965cae6d7e0836f62e67b78dcd7cdd"
     },
     {
       "id": "5654",
@@ -41,8 +149,8 @@
       "registryUrl": "https://cast.sncouncil.go.kr/vod/simple_vod_list.jsp?sch_sub_bunru_no=A0007&pageNo=1",
       "registeredOn": "2026-12-28",
       "session": 316,
-      "durationSeconds": 979,
-      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0007/20261228171753900.mp4/playlist.m3u8",
+      "durationSeconds": 908,
+      "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0007/20261231110200758.mp4/playlist.m3u8",
       "status": "pending",
       "coverage": "공식 영상 공개 · 회의록 파일 미제공"
     },
@@ -60,10 +168,10 @@
       "status": "official",
       "coverage": "공식 공개 임시회의록 본문 · 영상 발언 시각과 동일 수록 범위 미확인",
       "files": {
-        "txt": "/data/vod-archive/5652-ddfd8332152c4c727414b075393726cbbf455faa497b3b284aaa5c17358f77ce.txt",
-        "hwpx": "/data/vod-archive/5652-6952a583787285ae6642514155576f0a8bbcb0d83b9727b0c0686b4c41b4961d.hwpx"
+        "txt": "/data/vod-archive/5652-9b3d56f4f3049f22ad2d6fe11b2881aca1ad0b38b2698419a9f6d43636e6bc51.txt",
+        "hwpx": "/data/vod-archive/5652-358b005f570f68ccb3d228031e4c8a4c025af8349b638bf0dee84a0574a2c599.hwpx"
       },
-      "minutesUrl": "https://www.sncouncil.go.kr/record/recordView.do?key=e9f655384301c9b721f8253e41f3a4caf9cb80005a8fa1d31546d5cd4eed0e7072a184d8512bc59c"
+      "minutesUrl": "https://www.sncouncil.go.kr/record/recordView.do?key=cdef2782e1f7f986658290bda1e914a198f86312bf0b7c169e0cc7d9c52c29c748c3a5a957f2a492"
     },
     {
       "id": "5650",
@@ -79,10 +187,10 @@
       "status": "official",
       "coverage": "공식 공개 임시회의록 본문 · 영상 발언 시각과 동일 수록 범위 미확인",
       "files": {
-        "txt": "/data/vod-archive/5650-ee7294d3e2e9f7dcd3b12a2a21c089ac1cb61a5d231ea728420a09b8b49fd7d1.txt",
-        "hwpx": "/data/vod-archive/5650-5867ab76df23743a0a50235ddad48ee64102d6f5fe927e45128608d2686f5228.hwpx"
+        "txt": "/data/vod-archive/5650-0ea2e9edbe0bec96a7554c75b9388753fbd17091b77d7d13e08ab364e31b56b4.txt",
+        "hwpx": "/data/vod-archive/5650-6b1bb9b96ae23199385a1951914f5f913b7a4e5f20eafed63ebf1d6a1d251bd0.hwpx"
       },
-      "minutesUrl": "https://www.sncouncil.go.kr/record/recordView.do?key=0ae234a73b6da38a86637704ffaacd1f3ad33a65084998d66c3a7efa8b5e3725d07941df97ab883b"
+      "minutesUrl": "https://www.sncouncil.go.kr/record/recordView.do?key=70cfa44da95c380ef66b92c04c99f42cff6b397164f08a8f6cf57d956126144b83340e5ca7dc52b4"
     },
     {
       "id": "5647",
@@ -98,10 +206,10 @@
       "status": "official",
       "coverage": "공식 공개 임시회의록 본문 · 영상 발언 시각과 동일 수록 범위 미확인",
       "files": {
-        "txt": "/data/vod-archive/5647-b43c742924672e71698b363056b91fd806764c264c59f1518221060184374fe6.txt",
-        "hwpx": "/data/vod-archive/5647-2c6703544105b23e1fb32377b4c0755497506647c5079033df661e7bc15c8299.hwpx"
+        "txt": "/data/vod-archive/5647-721aca6a5c64b35e320334bca787a20caf0cdaaf6c734e38df494f49336f6781.txt",
+        "hwpx": "/data/vod-archive/5647-1935c8b9129b83d5c103b5cb573588a038bd55446bb0a81824d8a9a00202537b.hwpx"
       },
-      "minutesUrl": "https://www.sncouncil.go.kr/record/recordView.do?key=a4964cbdfd5178efee646b581e3ccebf0224574da05218de24802b9c08cbc184916c5ebb91d57173"
+      "minutesUrl": "https://www.sncouncil.go.kr/record/recordView.do?key=ebd55ffff3e7aadfa78629c9735361943fc1b8d54a6b19fbc3fa854e4da130e46ff9a48bf57ecb8c"
     },
     {
       "id": "5646",
