@@ -1,8 +1,8 @@
 {
   "format": 1,
   "revision": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
-  "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0007/20261228171753900.mp4/playlist.m3u8",
-  "durationSeconds": 979,
-  "lastAttempt": "2026-12-29T04:37:45+00:00",
+  "playlist": "https://cast.sncouncil.go.kr:4443/vod/_definst_/mp4:A0007/20261231110200758.mp4/playlist.m3u8",
+  "durationSeconds": 908,
+  "lastAttempt": "2027-01-01T03:25:45+00:00",
   "chunks": []
 }
